@@ -341,6 +341,16 @@
   .workspace [data-stage].stage-hidden { display: none; }
   #out .finding-table th { white-space: normal; }
   @media (max-width: 800px) { .workspace-grid { grid-template-columns: 1fr; } .workspace { padding: 10px; } .review-results { padding: 10px; } }
+  .step summary.sh { cursor: pointer; gap: 5px; }
+  .step-label { min-width: 0; overflow-wrap: anywhere; }
+  .tool-card { font: 11px var(--sans); background: var(--plate); }
+  .tool-card strong { color: var(--ink); }
+  .tool-card .tool-output { margin: 3px 0; }
+  .tool-card .raw pre { white-space: pre-wrap; font: 10px var(--mono); margin: 2px 0; }
+  .tool-table { border-collapse: collapse; width: 100%; text-align: left; }
+  .tool-table :is(td, th) { border-bottom: 1px solid var(--line); padding: 3px; vertical-align: top; }
+  .tool-flag { padding: 5px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); }
+  .tool-statuses { display: flex; gap: 4px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -747,7 +757,9 @@ function startCard(card, step) {
   card.dataset.stage = "extract";
   card.classList.toggle("stage-hidden", !!stageFilter && stageFilter !== "extract");
   card.dataset.started = String(performance.now());
-  card.innerHTML = `<div class="sh"><span>Step ${step}</span><span class="step-timer">0.0s</span></div><div class="body"></div>`;
+  card.open = true;
+  card.dataset.step = String(step);
+  card.innerHTML = `<summary class="sh"><span class="step-label">Step ${step} · reading contract</span><span class="step-timer">0.0s</span></summary><div class="body"></div>`;
 }
 function startCardResponse(card) {
   card?.classList.remove("waiting");
@@ -767,7 +779,7 @@ function notesBody(card, label, css) {
 }
 function newCard() {
   finishCard(T.card);
-  const el = document.createElement("div");
+  const el = document.createElement("details");
   startCard(el, ++T.step);
   thinkAppend(el); thinkFollow.step(); T.card = el; T.cardStart = Date.now(); $("#think-n").textContent = T.step; return el;
 }
@@ -800,8 +812,74 @@ function itemStr(it) {
   if (it.kind === "notice_of_cancellation") return it.days != null ? `${it.days} days' notice${where}` : `notice of cancellation (days missing)${where}`;
   return `${KINDS[it.kind] ?? it.kind}${it.line && it.line !== "any" ? " · " + (LINES[it.line] ?? it.line) : ""}${where}`;
 }
-const argStr = (a) => Object.entries(a || {}).filter(([, v]) => v !== null && v !== undefined && v !== "")
-  .map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(v.length > 70 ? v.slice(0, 70) + "…" : v) : JSON.stringify(v)}`).join(", ");
+const toolLabels = {
+  record_requirements: "Record requirements", record_requirement: "Record requirement",
+  check_requirements: "Check requirements", flag_for_human: "Flag for reviewer",
+  list_recorded: "List recorded items", finish: "Finish reading", read_section: "Read clause",
+  list_sections: "List clauses", search_contract: "Search contract",
+};
+function makeToolCard(card, event) {
+  const el = document.createElement("div");
+  el.className = "call tool-card";
+  el.innerHTML = `<strong>${esc(toolLabels[event.toolCallName] || event.toolCallName)}</strong>
+    <div class="tool-output">Running…</div><details class="raw"><summary>Raw</summary><pre></pre></details>`;
+  card.append(el);
+  const step = card.closest(".step");
+  if (step?.dataset.step) $(".step-label", step).textContent = `Step ${step.dataset.step} · ${toolLabels[event.toolCallName] || event.toolCallName}`;
+  return { el, step, args: "", name: event.toolCallName, input: {} };
+}
+function parseToolArgs(tool) {
+  try {
+    tool.input = JSON.parse(tool.args || "{}");
+    if (typeof tool.input.items === "string") tool.input.items = JSON.parse(tool.input.items);
+  } catch { /* raw input remains available */ }
+}
+function updateToolCard(tool, value) {
+  if (!tool) return;
+  const output = $(".tool-output", tool.el), raw = $("pre", tool.el);
+  const input = tool.input || {};
+  let result = value;
+  if (typeof value === "string") {
+    try { result = JSON.parse(value); } catch { /* legacy tool results are plain text */ }
+  }
+  const failed = typeof value === "string" && /(REJECTED|^ERROR|^HARNESS)/m.test(value);
+  tool.el.classList.toggle("warn", failed);
+  raw.textContent = `Arguments
+${tool.args || "{}"}${value == null ? "" : `
+
+Result
+${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`}`;
+  if (tool.name.startsWith("record_requirement")) {
+    const items = Array.isArray(result?.recorded) ? result.recorded
+      : Array.isArray(input.items) ? input.items : input.kind ? [input] : [];
+    output.innerHTML = items.length ? `<table class="tool-table"><thead><tr><th>#</th><th>Requirement</th><th>Clause</th></tr></thead>
+      <tbody>${items.map((row, i) => `<tr><td>${esc(row.id ?? i + 1)}</td>
+      <td>${esc(row.text || itemStr({ ...row, anchor: undefined }))}</td><td>${esc(row.anchor || "—")}</td></tr>`).join("")}</tbody></table>
+      ${failed || result?.errors?.length ? '<small class="c-warn">Some quotes need correction. See Raw.</small>' : ""}`
+      : "No requirements returned.";
+    return;
+  }
+  if (tool.name === "check_requirements") {
+    const matches = Array.isArray(result?.results) ? result.results : String(value ?? "").split("\n").flatMap((line) => {
+      const found = line.match(/^#(\d+):\s*(MET|NOT_MET|NEEDS_HUMAN)\b/i);
+      return found ? [{ id: found[1], status: found[2].toLowerCase() }] : [];
+    });
+    output.innerHTML = matches.length ? `<div class="tool-statuses">${matches.map((item) =>
+      `<span class="pill ${esc(item.status)}">${esc(item.id)} · ${esc(statusLabels[item.status] || item.status)}</span>`).join("")}</div>`
+      : (value == null ? "Checking…" : "Check details available in Raw.");
+    if (tool.step?.dataset.step && matches.length) {
+      const counts = new Map();
+      matches.forEach((item) => counts.set(item.status, (counts.get(item.status) || 0) + 1));
+      $(".step-label", tool.step).textContent = `Step ${tool.step.dataset.step} · ${[...counts].map(([status, count]) => `${count} ${statusLabels[status] || status}`).join(" · ")}`;
+    }
+    return;
+  }
+  if (tool.name === "flag_for_human" && input.reason) {
+    output.innerHTML = `<div class="tool-flag"><b>${esc(input.anchor || "Clause")}</b> · ${esc(input.reason)}</div>`;
+    return;
+  }
+  output.textContent = failed ? "Needs attention · see Raw" : value == null ? "Running…" : "Completed";
+}
 
 function resetThinking() {
   $("#thinkbd").innerHTML = `<details class="thinking-lane" open><summary>Agent</summary>
@@ -832,7 +910,7 @@ function handleEvaluator(ev, id) {
   function card() {
     if (E.card) return E.card;
     pane.querySelector(".empty")?.remove();
-    const node = document.createElement("div");
+    const node = document.createElement("details");
     startCard(node, ++E.step);
     pane.appendChild(node);
     thinkFollow.step();
@@ -869,13 +947,15 @@ function handleEvaluator(ev, id) {
   } else if (ev.type === "REASONING_MESSAGE_END" || ev.type === "REASONING_END") {
     E.parts[ev.messageId]?.classList.remove("streaming");
   } else if (ev.type === "TOOL_CALL_START") {
-    const el = document.createElement("div");
-    el.className = "call";
-    el.textContent = ev.toolCallName;
-    E.calls[ev.toolCallId] = card().appendChild(el);
+    const body = card();
+    startCardResponse(body.closest(".step"));
+    E.calls[ev.toolCallId] = makeToolCard(body, ev);
+  } else if (ev.type === "TOOL_CALL_ARGS") {
+    const tool = E.calls[ev.toolCallId]; if (tool) tool.args += ev.delta;
+  } else if (ev.type === "TOOL_CALL_END") {
+    const tool = E.calls[ev.toolCallId]; if (tool) { parseToolArgs(tool); updateToolCard(tool); }
   } else if (ev.type === "TOOL_CALL_RESULT") {
-    const el = E.calls[ev.toolCallId] || part(ev.toolCallId, "call");
-    el.textContent += `\n${ev.content ?? ""}`;
+    updateToolCard(E.calls[ev.toolCallId], ev.content);
   } else if (ev.type === "CUSTOM") {
     if (ev.name === "evaluator.started") { evaluatorLabel(ev.value?.model, "reading"); evaluationPipe(true); }
     if (ev.name === "harness.basis_corrected") part(`basis-${id}`, "call").textContent = `Quote basis → ${ev.value?.to}`;
@@ -1119,36 +1199,20 @@ async function handle(ev, id) {
     case "REASONING_MESSAGE_CONTENT": { const el = T.reasons[ev.messageId]; if (el) addText(el, ev.delta); return; }
     case "REASONING_MESSAGE_END": case "REASONING_END":
       T.reasons[ev.messageId]?.classList.remove("streaming"); return;
-    case "TOOL_CALL_START": {
-      stopWait(); startCardResponse(T.card); const el = document.createElement("div"); el.className = "call";
-      el.innerHTML = `→ <span class="nm">${esc(ev.toolCallName)}</span>(<span class="args"></span>)<span class="res">…</span>`;
-      cardBody().appendChild(el); T.calls[ev.toolCallId] = { el, args: "", name: ev.toolCallName };
-      setCell("extract", "hot", `step ${T.step} · ${ev.toolCallName.replace(/_requirements?/, "")}`); return;
+    case "TOOL_CALL_START":
+      stopWait(); startCardResponse(T.card);
+      T.calls[ev.toolCallId] = makeToolCard(cardBody(), ev);
+      setCell("extract", "hot", `step ${T.step} · ${toolLabels[ev.toolCallName] || ev.toolCallName}`); return;
+    case "TOOL_CALL_ARGS": {
+      const tool = T.calls[ev.toolCallId]; if (tool) tool.args += ev.delta; return;
     }
-    case "TOOL_CALL_ARGS": { const c = T.calls[ev.toolCallId]; if (!c) return; c.args += ev.delta; $(".args", c.el).textContent = c.args.length > 160 ? c.args.slice(0, 160) + "…" : c.args; return; }
     case "TOOL_CALL_END": {
-      const c = T.calls[ev.toolCallId]; if (!c) return;
-      try {
-        const a = JSON.parse(c.args || "{}");
-        if (typeof a.items === "string") { try { a.items = JSON.parse(a.items); } catch { /* shown raw */ } }   // tool accepts both
-        if (Array.isArray(a.items)) {
-          $(".args", c.el).textContent = `${a.items.length} items`;
-          const ul = document.createElement("div"); ul.className = "items";
-          ul.innerHTML = a.items.map((it, i) => `<div>${i + 1}. ${esc(itemStr(it))}</div>`).join("");
-          $(".args", c.el).after(ul);
-        } else $(".args", c.el).textContent = argStr(a);
-      } catch { /* keep raw */ }
-      return;
+      const tool = T.calls[ev.toolCallId]; if (tool) { parseToolArgs(tool); updateToolCard(tool); } return;
     }
     case "TOOL_CALL_RESULT": {
-      const c = T.calls[ev.toolCallId]; const r = String(ev.content ?? "");
-      const status = /(REJECTED|^ERROR|^HARNESS|ALREADY RECORDED)/m.test(r) ? "warn" : "ok";
-      if (c) { c.el.classList.add(status); $(".res", c.el).textContent = "← " + (r.length > 600 ? r.slice(0, 600) + "…" : r); }
-      if (c?.name?.startsWith("record_requirement")) {
-        const rej = (r.match(/REJECTED/g) || []).length, ok = (r.match(/(^|: )OK /gm) || []).length;
-        setCell("ground", rej ? "warn" : "hot", rej ? `${ok} verified · ${rej} rejected → back to agent` : `${ok || 1} quote${ok > 1 ? "s" : ""} verified`);
-      }
-      if (c?.name === "check_requirements") setCell("compare", "hot", "agent asked the checker");
+      const tool = T.calls[ev.toolCallId];
+      updateToolCard(tool, ev.content);
+      if (tool?.name === "check_requirements") setCell("compare", "hot", "Running policy checks");
       return;
     }
     case "CUSTOM": return custom(ev.name, ev.value);
@@ -1182,8 +1246,8 @@ function custom(name, v) {
     case "harness.repetition_retry": cardNote("harness · retry", "Asked the same model once more, told to stop re-checking and make the tool call now."); return;
     case "harness.repetition":
       cardNote("harness · repetition stopped", v.during_self_review
-        ? `The model kept repeating "${v.repeated}" (${v.times}×) during self-review. Stopped it and kept what was recorded.`
-        : `The model kept repeating "${v.repeated}" (${v.times}×). Stopped the call.`);
+        ? `The model repeated a passage ${v.times} times during self-review. The recorded items were kept.`
+        : `The model repeated a passage ${v.times} times. The call was stopped.`);
       setCell("extract", "warn", `step ${T.step} · repetition stopped`); return;
     case "harness.model_timeout": cardNote("harness · model timeout", `The model didn't answer within ${v.seconds}s.`); return;
     case "harness.model_fallback":
