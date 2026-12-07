@@ -83,6 +83,9 @@ reviewRoutes.get("/:id", async (c) => {
       const f = byReq.get(r.id);
       return {
         finding_id: f?.id ?? null,
+        requirement_index: r.findingIndex,
+        actual_label: f?.actualLabel ?? null,
+        gap: f?.status === "not_met" || f?.status === "needs_human" ? f.reason : null,
         crosscheck: r.findingIndex == null ? null : readings.get(r.findingIndex) ?? null,
         line: r.line,
         kind: r.kind,

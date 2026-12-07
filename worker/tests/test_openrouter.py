@@ -45,7 +45,7 @@ def test_chat_openrouter_sends_documented_options(openrouter):
                emit=AguiSink(lambda e: None, "rev-123", "run-1"))
     plan, req = openrouter[0], openrouter[1]
     assert plan["tools"] == 0                                   # the PLAN step offers no tools
-    assert req["stream"] is True and req["tools"] == 8
+    assert req["stream"] is True and req["tools"] == 9
     assert req["reasoning"] == {"effort": "low", "summary": "auto"}
     assert req["provider"] == {"data_collection": "deny"}
     assert req["session_id"] == "review-rev-123"

@@ -189,6 +189,59 @@ def _check(req: Requirement, policy: Policy) -> tuple[str, str, str | None]:
     return "needs_human", f"No rule for requirement kind {req.kind!r}.", None
 
 
+
+def actual_label(req: Requirement, policy: PolicyInput, citation: str | None) -> str | None:
+    """Display the actual field from the policies used by the deterministic check."""
+    values = []
+    cited = {part.split(" · ")[0] for part in citation.split(" | ")} if citation else set()
+    for p in policies(policy):
+        if cited and f"Policy {p.policy_number}" not in cited:
+            continue
+        cov = _coverage(p, req.line)
+        value = None
+        if req.kind == "coverage_limit" and cov:
+            basis = req.value.get("basis", "per_occurrence")
+            amount = getattr(cov, basis, None)
+            if basis == "per_claim" and amount is None:
+                amount = cov.per_occurrence
+            value = _money(amount) if amount is not None else None
+        elif req.kind == "carrier_rating":
+            value = p.carrier.am_best_rating
+            if value and p.carrier.am_best_size and p.carrier.am_best_size not in value.split():
+                value += f" {p.carrier.am_best_size}"
+        elif req.kind == "admitted_carrier":
+            if req.value.get("no_rrg"):
+                from .carrier_rules import is_rrg
+                value = "Risk retention group" if is_rrg(p.carrier) else "Non-RRG carrier"
+            elif p.carrier.admitted is not None:
+                value = "Admitted" if p.carrier.admitted else "Non-admitted"
+                if req.value.get("state") and p.carrier.admitted:
+                    value = ", ".join(p.carrier.admitted_states or []) or "States unavailable"
+        elif req.kind == "notice_of_cancellation" and p.notice_of_cancellation_days is not None:
+            value = f"{p.notice_of_cancellation_days} days"
+        elif is_statutory(req) and cov and cov.statutory is not None:
+            value = "Statutory coverage" if cov.statutory else "Statutory coverage excluded"
+        elif req.kind in ("additional_insured", "waiver_of_subrogation", "primary_noncontributory"):
+            relevant = p.coverages if req.line == "any" else ([cov] if cov else [])
+            if relevant:
+                value = "Endorsement present" if all(req.kind in c.endorsements for c in relevant) else "Endorsement missing"
+        if value is None and req.kind == "coverage_limit" and not cov:
+            value = "Coverage missing"
+        if value is not None:
+            values.append(f"{p.policy_number}: {value}" if isinstance(policy, list) else value)
+    return " | ".join(values) or None
+
+
+def finding_payload(index: int, req: Requirement, finding: Finding | None = None) -> dict:
+    return {"id": f"req-{index + 1}", "requirement_index": index, "line": req.line, "kind": req.kind,
+            "required": req.value, "status": finding.status if finding else "pending",
+            "actual_label": finding.actual_label if finding else None,
+            "gap": finding.reason if finding and finding.status in ("not_met", "needs_human") else None,
+            "reason": finding.reason if finding else None, "rule": finding.rule if finding else None,
+            "contract_citation": {"anchor": req.source_anchor, "text": req.source_text},
+            "policy_citation": finding.policy_citation if finding else None}
+
+
 def compare(requirements: list[Requirement], policy: PolicyInput, flagged_anchors: set[str] | frozenset = frozenset(),
             human: dict[int, dict] | None = None, flags: list[dict] | None = None,
             shadow: dict[int, dict] | None = None) -> list[Finding]:
@@ -200,5 +253,6 @@ def compare(requirements: list[Requirement], policy: PolicyInput, flagged_anchor
     for i, req in enumerate(requirements):
         d = decide_requirement(req, policy, flagged_anchors, (human or {}).get(i),
                                flagged=(i in hit) if hit is not None else None, shadow=(shadow or {}).get(i))
-        out.append(Finding(requirement_index=i, status=d.status, reason=d.reason, rule=d.rule, policy_citation=d.policy_citation))
+        out.append(Finding(requirement_index=i, status=d.status, reason=d.reason, rule=d.rule,
+                           policy_citation=d.policy_citation, actual_label=actual_label(req, policy, d.policy_citation)))
     return out

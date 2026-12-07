@@ -457,17 +457,28 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
                           sink, budget: Budget | None = None,
                           fallbacks: list[tuple[BaseChatModel, str]] | None = None, *,
                           should_cancel=None, recorder=None, progress=None, breaker=None, system_prompt: str = SYSTEM,
-                          rules_crosscheck: bool = True, correct_basis: bool | None = None) -> dict:
+                          rules_crosscheck: bool = True, correct_basis: bool | None = None,
+                          structured: bool = False) -> dict:
     """should_cancel() -> bool, recorder(call: dict), progress.load()/save(dict), breaker.allow/success/failure:
     all optional; the worker passes Postgres-backed ones."""
     budget = budget or Budget()
     if correct_basis is None:
         correct_basis = os.environ.get("REVIEW_LEGACY") != "on"
-    ctx = ToolContext(sections=sections, policy=policy, self_review=budget.self_review, correct_basis=correct_basis)
+    publish = getattr(sink, "patch", None) if structured and policy is not None else None
+    ctx = ToolContext(sections=sections, policy=policy, self_review=budget.self_review, correct_basis=correct_basis,
+                      structured=structured, publish=publish)
+    if structured and policy is not None:
+        system_prompt += ("\nAfter recording, you may call check_requirements with the exact IDs returned. "
+                          "A policy gap never changes what the contract requires. Keep every grounded obligation.")
     fallback_mw = FallbackMiddleware(fallbacks or [], model_name, ctx=ctx, breaker=breaker)
     saved = progress.load() if progress is not None else None
     if saved and saved.get("requirements"):
         _seed(ctx, saved)
+        if publish:
+            from ..compare import finding_payload
+            for i, req in enumerate(ctx.requirements):
+                row = finding_payload(i, req)
+                publish(f"/requirements/{row['id']}", row)
         sink.custom("harness.resumed", {"requirements": ctx.resumed_from, "flags": len(ctx.flags),
                                         "self_reviewed": ctx.self_reviewed})
     guard = RepetitionGuard()
@@ -545,6 +556,7 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
                "stop_reason": stop, **{k: stats[k] for k in ("steps", "tool_calls", "tokens", "repetition_stops", "fallbacks")},
                "requirements": len(ctx.requirements), "rejected": len(ctx.rejected), "cross_check_added": len(missed),
                "model_calls": harness.model_calls,
+               "grounding": ctx.grounding if publish else None,
                "flags": ctx.flags, "notes": ctx.final_notes, "seconds": round(time.monotonic() - started, 1),
                "report": ctx.final_report, "plan": ctx.plan[:4000], "cost_usd": cost, "cost_by_model": cost_by_model,
                "usage": ctx.usage, "resumed_from": ctx.resumed_from, "unfixed_rejections": len(open_rejections(ctx))}

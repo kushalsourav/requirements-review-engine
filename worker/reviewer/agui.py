@@ -61,7 +61,7 @@ class AguiSink:
         self.send(StateSnapshotEvent(type=EventType.STATE_SNAPSHOT, snapshot={
             "review_id": self.thread_id, "attempt": attempt, "max_attempts": max_attempts,
             "engine_version": __import__("reviewer.version", fromlist=["ENGINE_VERSION"]).ENGINE_VERSION,
-            "pipeline": {name: {"status": "pending"} for name in PIPELINE}}))
+            "requirements": {}, "pipeline": {name: {"status": "pending"} for name in PIPELINE}}))
 
     def run_finished(self, result: dict) -> None:
         self.send(RunFinishedEvent(type=EventType.RUN_FINISHED, thread_id=self.thread_id, run_id=self.run_id,
@@ -89,8 +89,11 @@ class AguiSink:
         self.send(CustomEvent(type=EventType.CUSTOM, name=name, value=value))
 
     def _patch(self, stage: str, value: dict) -> None:
+        self.patch(f"/pipeline/{stage}", value)
+
+    def patch(self, path: str, value: Any) -> None:
         self.send(StateDeltaEvent(type=EventType.STATE_DELTA,
-                                  delta=[{"op": "add", "path": f"/pipeline/{stage}", "value": value}]))
+                                  delta=[{"op": "add", "path": path, "value": value}]))
 
     # ---- inner agent events (from ag-ui-langgraph) ----
     def forward(self, event: BaseEvent) -> None:

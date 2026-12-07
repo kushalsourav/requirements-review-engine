@@ -107,7 +107,7 @@ def read(sections: list[Section], emit, cfg: dict) -> dict:
         budget.plan = budget.self_review = False
         result = run_agent(model, label, sections, None, source, budget=budget,
                            should_cancel=cfg.get("should_cancel"), recorder=cfg.get("evaluator_recorder"),
-                           breaker=cfg.get("breaker"), system_prompt=SYSTEM, rules_crosscheck=False, correct_basis=True)
+                           breaker=cfg.get("breaker"), system_prompt=SYSTEM, rules_crosscheck=False, structured=True, correct_basis=True)
         tried = result["stats"]
         if tried["stop_reason"] != "finished":
             return {"status": "unavailable", "model": label, "reason": tried["stop_reason"],

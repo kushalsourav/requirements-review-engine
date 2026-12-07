@@ -68,10 +68,10 @@ def complete(conn: psycopg.Connection, job: dict, result: dict) -> None:
         for f in result["findings"]:
             req = result["requirements"][f.requirement_index]
             cur.execute(
-                """INSERT INTO findings (review_id, requirement_id, status, reason, contract_citation, policy_citation, rule)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                """INSERT INTO findings (review_id, requirement_id, status, reason, contract_citation, policy_citation, rule, actual_label)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (review_id, req_ids[f.requirement_index], f.status, f.reason,
-                 f"{req.source_anchor}: {req.source_text}", f.policy_citation, f.rule),
+                 f"{req.source_anchor}: {req.source_text}", f.policy_citation, f.rule, f.actual_label),
             )
 
         cur.execute(

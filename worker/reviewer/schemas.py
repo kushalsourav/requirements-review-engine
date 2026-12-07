@@ -96,3 +96,4 @@ class Finding(BaseModel):
     reason: str
     rule: str = "R4"
     policy_citation: Optional[str] = None
+    actual_label: Optional[str] = None

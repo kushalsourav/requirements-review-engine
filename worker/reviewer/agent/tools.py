@@ -10,14 +10,15 @@ so it can correct itself on the next step.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from ..compare import check
+from ..compare import compare, finding_payload
 from ..extract_llm import ground
 from ..parse import split_sentences
 from ..basis import quote_basis
@@ -52,6 +53,9 @@ class ToolContext:
     self_reviewed: bool = False
     correct_basis: bool = True
     basis_corrections: list[dict] = field(default_factory=list)
+    structured: bool = False
+    publish: Callable[[str, dict], None] | None = None
+    grounding: dict = field(default_factory=lambda: {"checked": 0, "verified": 0, "ungrounded": 0})
 
     def section(self, anchor: str) -> Optional[Section]:
         a = anchor.strip().lower()
@@ -316,7 +320,7 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
                     hits.append(f"- {s.anchor}: {sent}")
         return "\n".join(hits[:12]) if hits else f"No sentence contains all of: {words}"
 
-    def _record_one(kw: dict) -> str:
+    def _record_one(kw: dict, recorded: list[dict]) -> str:
         kw = {k: v for k, v in kw.items() if v is not None}
         try:
             a = RecordArgs(**kw)
@@ -375,6 +379,10 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
             value = {"description": desc[:300]}
         # every other kind takes no value: anything the model put in amount/basis/... is ignored
         anchor, quote, grounded = ground({"source_anchor": a.anchor, "source_quote": a.quote}, ctx.sections)
+        if ctx.publish:
+            ctx.grounding["checked"] += 1
+            ctx.grounding["verified" if grounded else "ungrounded"] += 1
+            ctx.publish("/grounding", dict(ctx.grounding))
         if not grounded:
             hint = _suggest_quote(ctx, a.anchor, str(a.quote), kw)
             problems.append(f"quote not word-for-word in {a.anchor}" + (f'. The section says "{hint}": use exactly that'
@@ -395,43 +403,61 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
         for i, r in enumerate(ctx.requirements):
             r = normalize_carrier_requirement(r)
             if (r.line, r.kind, r.value) == (req.line, req.kind, req.value):
+                recorded.append(finding_payload(i, r))
                 return f"ALREADY RECORDED as {_short_req(i, r)}. Skip it."
         ctx.requirements.append(req)
         i = len(ctx.requirements) - 1
+        row = finding_payload(i, req)
+        recorded.append(row)
+        if ctx.publish:
+            ctx.publish(f"/requirements/{row['id']}", row)
         moved = f" (anchor corrected to {anchor})" if anchor != a.anchor else ""
         correction = f" (basis corrected from the quote to {basis_fix['to']})" if basis_fix else ""
         return f"OK {_short_req(i, req)}{moved}{correction}"
 
+    def _record_output(items: list, batch: bool) -> str:
+        recorded = []
+        messages = [_record_one(item.model_dump() if isinstance(item, BaseModel) else dict(item), recorded)
+                    for item in items]
+        if ctx.structured:
+            return json.dumps({"recorded": recorded, "errors": [m for m in messages if m.startswith("REJECTED")],
+                               "messages": messages, "count": len(ctx.requirements)})
+        if batch:
+            lines = [f"item {i}: {message}" for i, message in enumerate(messages, 1)]
+            lines.append(f"{len(ctx.requirements)} recorded in total.")
+            return "\n".join(lines)
+        return f"{messages[0]}. {len(ctx.requirements)} recorded."
+
     def record_requirement(**kw) -> str:
         """Record ONE insurance requirement. Prefer record_requirements to record many at once."""
-        return f"{_record_one(kw)}. {len(ctx.requirements)} recorded."
+        return _record_output([kw], False)
 
     def record_requirements(items: list) -> str:
-        """Record MANY insurance requirements in one call (ideally all of them). One item per limit:
-        '$1M per occurrence and $2M aggregate' is two items. Each item gets its own OK / REJECTED line;
-        fix only the rejected ones."""
-        lines = []
-        for n, item in enumerate(items, 1):
-            kw = item.model_dump() if isinstance(item, BaseModel) else dict(item)
-            lines.append(f"item {n}: {_record_one(kw)}")
-        lines.append(f"{len(ctx.requirements)} recorded in total.")
-        return "\n".join(lines)
+        """Record MANY insurance requirements in one call. One item per limit:
+        '$1M per occurrence and $2M aggregate' is two items. Each item gets its own OK / REJECTED result.
+        Use each returned id for checking. Fix only the rejected items."""
+        return _record_output(items, True)
 
     def list_recorded() -> str:
         """List every requirement recorded so far, with its id."""
+        if ctx.structured:
+            return json.dumps({"recorded": [finding_payload(i, r) for i, r in enumerate(ctx.requirements)]})
         return _recorded(ctx)
 
-    def check_requirements(requirement_ids: list[int]) -> str:
-        """Ask the deterministic checker how recorded requirements compare with the customer's policy.
-        Pass several ids at once. Information only; the final verdict is recomputed by code."""
-        lines = []
-        for rid in requirement_ids:
-            if not 0 <= rid < len(ctx.requirements):
-                lines.append(f"#{rid}: ERROR no such requirement (recorded ids 0..{len(ctx.requirements) - 1})")
-                continue
-            status, reason, citation = check(ctx.requirements[rid], ctx.policy)
-            lines.append(f"#{rid}: {status.upper()} · {reason}")
-        return "\n".join(lines) or "No ids given."
+    def check_requirements(requirement_ids: list[str]) -> str:
+        """Run the deterministic checker using only IDs returned by a record tool or list_recorded.
+        A policy shortfall is expected evidence and does not require editing a recorded obligation."""
+        ids = {f"req-{i + 1}": i for i in range(len(ctx.requirements))}
+        unknown = [rid for rid in requirement_ids if rid not in ids]
+        if unknown:
+            return json.dumps({"errors": [f"Unknown IDs: {', '.join(unknown)}. Use list_recorded."], "results": []})
+        findings = compare(ctx.requirements, ctx.policy, flags=ctx.flags)
+        rows = [finding_payload(ids[rid], ctx.requirements[ids[rid]], findings[ids[rid]])
+                for rid in dict.fromkeys(requirement_ids)]
+        if ctx.publish:
+            for row in rows:
+                ctx.publish(f"/requirements/{row['id']}", row)
+        return json.dumps({"results": rows})
 
     def flag_for_human(anchor: str, reason: str, requirement_ids: Optional[list[int]] = None) -> str:
         """Flag CONTRACT wording a human must interpret: conditional limits, formulas, references to
@@ -473,8 +499,7 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
         mk(record_requirements, name="record_requirements", args_schema=RecordBatchArgs),
         mk(record_requirement, name="record_requirement", args_schema=RecordArgs),
         mk(list_recorded, name="list_recorded"),
-        # check_requirements is not given to the agent: comparing with the policy is the code's job, and
-        # models read NOT_MET as their own mistake to fix (seen in a real Nemotron run, v0.7.0).
+        *([mk(check_requirements, name="check_requirements")] if ctx.structured and ctx.policy is not None else []),
         mk(flag_for_human, name="flag_for_human", args_schema=FlagArgs),
         mk(finish, name="finish", args_schema=FinishArgs),      # the harness ends the loop once ctx.finished
     ]

@@ -64,6 +64,7 @@ export const findings = pgTable("findings", {
   reason: text("reason").notNull(),
   contractCitation: text("contract_citation").notNull(),
   policyCitation: text("policy_citation"),
+  actualLabel: text("actual_label"),
   rule: text("rule"),
 });
 

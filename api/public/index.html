@@ -651,7 +651,7 @@ function stageText(stage, d = {}) {
     case "extract":
       if (String(d.extractor || "").startsWith("agent")) return `${d.requirements} found · ${d.steps} steps · ${d.tool_calls} tools${d.cross_check_added ? ` · +${d.cross_check_added} cross-check` : ""}`;
       return d.llm_error ? `LLM ${d.llm_error.status ?? "error"} → rules · ${d.requirements} found` : `${d.requirements} found · ${d.extractor}`;
-    case "ground": return d.reason ? "skipped (rules)" : d.note ? `${d.checked} quotes · ${d.ungrounded} rejected → fixed` : `${d.checked} quotes · ${d.ungrounded} not found`;
+    case "ground": return d.verified != null ? `${d.verified}/${d.checked} quotes verified · ${d.ungrounded} rejected` : d.reason ? "skipped (rules)" : d.note ? `${d.checked} quotes · ${d.ungrounded} rejected → fixed` : `${d.checked} quotes · ${d.ungrounded} not found`;
     case "compare": return `${d.met} met · ${d.not_met} not met`;
     case "crosscheck": {
       const c = d.counts || {};
@@ -850,7 +850,7 @@ ${tool.args || "{}"}${value == null ? "" : `
 Result
 ${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`}`;
   if (tool.name.startsWith("record_requirement")) {
-    const items = Array.isArray(result?.recorded) ? result.recorded
+    const items = Array.isArray(result?.recorded) ? result.recorded.map((r) => ({ ...r, anchor: r.contract_citation?.anchor, text: r.contract_citation?.text }))
       : Array.isArray(input.items) ? input.items : input.kind ? [input] : [];
     output.innerHTML = items.length ? `<table class="tool-table"><thead><tr><th>#</th><th>Requirement</th><th>Clause</th></tr></thead>
       <tbody>${items.map((row, i) => `<tr><td>${esc(row.id ?? i + 1)}</td>
@@ -1121,7 +1121,7 @@ async function handle(ev, id) {
   logEvent(ev, id);
   if (ev.type === "CUSTOM" && ev.name === "live_eval") {
     liveScore(ev.value);
-    if (!latestReview && ev.value?.items?.length) renderProvisional(ev.value, currentId);
+    if (!latestReview && ev.value?.items?.length) queueProvisional(ev.value);
     return;
   }
   if (ev.type === "CUSTOM" && ev.name === "harness.basis_corrected") {
@@ -1136,6 +1136,11 @@ async function handle(ev, id) {
     case "STATE_DELTA": {
       applyPatch(state, ev.delta);
       for (const op of ev.delta) {
+        if (op.path === "/requirements" || op.path.startsWith("/requirements/")) queueProvisional();
+        if (op.path === "/grounding") {
+          setCell("ground", "hot", stageText("ground", op.value));
+          continue;
+        }
         const m = /^\/pipeline\/(\w+)$/.exec(op.path); if (!m) continue;
         const v = op.value || {}; let stage = m[1];
         updateStepper(stage, v.status);
@@ -1318,7 +1323,7 @@ function follow(id, after = 0) {
 }
 
 function reset() {
-  finish(); stopWait(); latestReview = null; stages = {}; currentStage = null; stageFilter = null; renderStepper(); state = {}; allEvents = []; firstLog = renderedLog = 0; renderGeneration++; q = []; cursor = 0; lastSeen = 0; setStreamPaused(false);
+  finish(); stopWait(); latestReview = null; provisionalCrosscheck = null; cancelAnimationFrame(provisionalFrame); provisionalFrame = null; stages = {}; currentStage = null; stageFilter = null; renderStepper(); state = {}; allEvents = []; firstLog = renderedLog = 0; renderGeneration++; q = []; cursor = 0; lastSeen = 0; setStreamPaused(false);
   Object.assign(T, { card: null, step: 0, texts: {}, reasons: {}, calls: {} });
   $$(".cell").forEach((c) => { c.className = "cell" + (c.classList.contains("decide") ? " decide" : ""); $(".d", c).textContent = ""; $(".n i", c).textContent = ""; });
   $$("#db [data-t]").forEach((s) => s.classList.remove("lit"));
@@ -1409,18 +1414,52 @@ function findingMatrix(r, provisional = false) {
       </td></tr>`;
     }).join("")}</tbody></table></div>`;
 }
-function renderProvisional(live, id) {
-  const rows = (live.items || []).map((item) => {
-    const reading = item.main || item.evaluator || item.rules;
-    return reading && { ...reading, crosscheck: item, required: reading.value, requirement_index: item.requirement_index,
-      status: item.state === "AGREE" ? reading.status : "needs_human", contract_citation: { anchor: reading.anchor, text: reading.quote } };
-  }).filter(Boolean);
+let provisionalFrame, provisionalCrosscheck;
+function queueProvisional(live = provisionalCrosscheck) {
+  provisionalCrosscheck = live;
+  if (latestReview || provisionalFrame != null) return;
+  const generation = renderGeneration;
+  provisionalFrame = requestAnimationFrame(() => {
+    provisionalFrame = null;
+    if (!latestReview && generation === renderGeneration) renderProvisional();
+  });
+}
+function renderProvisional() {
+  const readings = new Map((provisionalCrosscheck?.items || []).map((item) => [item.requirement_index, item]));
+  const rows = Object.values(state.requirements || {});
+  if (rows.length) {
+    for (const row of rows) row.crosscheck = readings.get(row.requirement_index);
+  } else {
+    for (const item of readings.values()) {
+      const reading = item.main || item.evaluator || item.rules;
+      if (reading) rows.push({ ...reading, crosscheck: item, required: reading.value,
+        requirement_index: item.requirement_index, status: item.state === "AGREE" ? reading.status : "needs_human",
+        contract_citation: { anchor: reading.anchor, text: reading.quote } });
+    }
+  }
+  if (!rows.length) return;
   const counts = { met: 0, not_met: 0, needs_human: 0 };
   rows.forEach((row) => { if (row.status in counts) counts[row.status]++; });
-  if (rows.length) {
-    $("#outbd").innerHTML = findingMatrix({ id, findings: rows, summary: counts }, true);
-    applyFindingFilter();
+  const pane = $("#outbd"), table = $(".findings-table-scroll", pane);
+  const left = table?.scrollLeft || 0, top = pane.scrollTop;
+  const expanded = new Set($$("#outbd tr[data-expanded=true]").map((row) => row.dataset.row));
+  const focused = document.activeElement;
+  const focusedRow = focused?.closest("tr.finding-row")?.dataset.row;
+  const focusedFilter = focused?.dataset.findingFilter;
+  pane.innerHTML = findingMatrix({ id: currentId, findings: rows, summary: counts }, true);
+  for (const row of $$("#outbd tr.finding-row")) {
+    if (expanded.has(row.dataset.row)) {
+      row.dataset.expanded = "true";
+      $(".requirement-link", row).setAttribute("aria-expanded", "true");
+    }
   }
+  applyFindingFilter();
+  if (focusedRow != null) $$("#outbd tr.finding-row").find((row) => row.dataset.row === focusedRow)
+    ?.querySelector(focused.classList.contains("clause-link") ? ".clause-link" : ".requirement-link")?.focus({ preventScroll: true });
+  if (focusedFilter != null) $$("#outbd [data-finding-filter]").find((b) => b.dataset.findingFilter === focusedFilter)
+    ?.focus({ preventScroll: true });
+  $(".findings-table-scroll", pane).scrollLeft = left;
+  pane.scrollTop = top;
 }
 $("#outbd").addEventListener("click", (event) => {
   const filter = event.target.closest("[data-finding-filter]");

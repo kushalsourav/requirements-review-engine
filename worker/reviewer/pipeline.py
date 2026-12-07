@@ -147,7 +147,7 @@ def _extract(state: ReviewState, config: RunnableConfig) -> ReviewState:
             out = run_agent(model, name, state["sections"], state["policy"], sink, fallbacks=fallbacks,
                             should_cancel=cfg.get("should_cancel"), recorder=cfg.get("recorder"),
                             progress=cfg.get("progress"), breaker=cfg.get("breaker"),
-                            rules_crosscheck=_legacy(config), correct_basis=not _legacy(config))
+                            rules_crosscheck=_legacy(config), correct_basis=not _legacy(config), structured=not _legacy(config))
             stats = out["stats"]
             name = (stats.get("models_used") or [name])[-1]       # the model that actually answered
             emit("extract", status="ok" if stats["stop_reason"] == "finished" and not stats["cross_check_added"] else "warn",
@@ -219,14 +219,25 @@ def _ground(state: ReviewState, config: RunnableConfig) -> ReviewState:
         _emit(config)("ground", status="skipped", detail={"reason": "rules quote the contract directly"})
     elif str(state.get("extractor", "")).startswith("agent"):
         _emit(config)("ground", status="warn" if stats.get("rejected") else "ok",
-                      detail={"checked": stats.get("requirements", 0) + stats.get("rejected", 0),
-                              "ungrounded": stats.get("rejected", 0), "cross_check_added": stats.get("cross_check_added", 0),
+                      detail={**(stats.get("grounding") or {
+                                  "checked": stats.get("requirements", 0) + stats.get("rejected", 0),
+                                  "ungrounded": stats.get("rejected", 0)}),
+                              "cross_check_added": stats.get("cross_check_added", 0),
                               "note": "checked live inside record_requirement; rejected quotes were sent back to the agent"})
     else:
         bad = stats.get("ungrounded", 0)
         _emit(config)("ground", status="warn" if bad else "ok",
                       detail={"checked": stats.get("returned", 0), "ungrounded": bad, "invalid": stats.get("invalid", 0)})
     return {"requirements": [normalize_carrier_requirement(r) for r in state["requirements"]]}
+
+
+
+def _publish_findings(config: RunnableConfig, requirements: list[Requirement], findings: list[Finding]) -> None:
+    from .compare import finding_payload
+    patch = getattr(_emit(config), "patch", None)
+    if patch:
+        rows = [finding_payload(f.requirement_index, requirements[f.requirement_index], f) for f in findings]
+        patch("/requirements", {row["id"]: row for row in rows})
 
 
 def _compare(state: ReviewState, config: RunnableConfig) -> ReviewState:
@@ -239,6 +250,7 @@ def _compare(state: ReviewState, config: RunnableConfig) -> ReviewState:
     _emit(config)("compare", detail={"rules_applied": len(findings),
                                       "met": raw.count("met"), "not_met": raw.count("not_met")},
                   duration_ms=elapsed)
+    _publish_findings(config, state["requirements"], findings)
     return {"findings": findings}
 
 
@@ -269,6 +281,7 @@ def _crosscheck(state: ReviewState, config: RunnableConfig) -> ReviewState:
     emit("crosscheck", status="warn" if any(live["counts"][k] for k in ("miss", "extra", "conflict")) else
          "ok" if live["status"] == "available" else "skipped",
          detail={"counts": live["counts"], "reason": live["reason"], "agreement_rate": live["agreement_rate"]})
+    _publish_findings(config, reqs, findings)
     if hasattr(emit, "custom"):
         emit.custom("live_eval", live)
     return {"requirements": reqs, "findings": findings, "flags": flags, "live_eval": live, "evaluator": evaluation}
@@ -307,6 +320,7 @@ def _audit(state: ReviewState, config: RunnableConfig) -> ReviewState:
     reqs = state["requirements"] + added
     human = {int(k): v for k, v in (state.get("human") or {}).items()}
     findings = compare(reqs, state["policy"], human=human, flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))
+    _publish_findings(config, reqs, findings)
     _gate({**state, "requirements": reqs}, config, findings)
     return {"audit": stats, "requirements": reqs, "findings": findings}
 
@@ -398,6 +412,7 @@ def _review_again(state: ReviewState, config: RunnableConfig) -> ReviewState:
                        flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))
     changed = sum(1 for c in state["concerns"] if human.get(str(c["index"]), {}).get("decision") != c["previous"])
     _emit(config)("review", detail={"round": 2, "items": len(items), "answered": len(answered), "changed": changed})
+    _publish_findings(config, requirements, findings)
     return {"human": human, "findings": findings, "requirements": requirements, "reverified": True}
 
 
@@ -421,6 +436,7 @@ def _review(state: ReviewState, config: RunnableConfig) -> ReviewState:
     _emit(config)("review", detail={"items": len(items), "answered": len(human),
                                     "decisions": {d: sum(1 for v in human.values() if v["decision"] == d) for d in
                                                   ("met", "not_met", "needs_human", "not_a_requirement")}})
+    _publish_findings(config, requirements, findings)
     return {"human": human, "findings": findings, "requirements": requirements}
 
 
