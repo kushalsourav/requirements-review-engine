@@ -25,10 +25,12 @@ from langgraph.types import Command, interrupt
 from . import extract_llm
 from .carrier_rules import normalize_carrier_requirement
 from .compare import CONFIDENCE_THRESHOLD, check, compare
+from .crosscheck import new_audit_items, reconcile, remap_flags, shadow_index
 from .decisions import decide_requirement, decide_review
 from .extract_rules import extract_requirements
+from .llm import configured_provider
 from .parse import parse_sections
-from .schemas import Finding, Policy, Requirement, Section
+from .schemas import Finding, PolicyInput, Requirement, Section, parse_policy
 
 RULES_VERSION = "rules-v1"
 log = logging.getLogger("reviewer.pipeline")
@@ -41,7 +43,7 @@ def _noop(*_a, **_k):
 
 class ReviewState(TypedDict, total=False):
     contract_text: str
-    policy: Policy
+    policy: PolicyInput
     sections: list[Section]
     requirements: list[Requirement]
     extract_stats: dict
@@ -52,6 +54,9 @@ class ReviewState(TypedDict, total=False):
     findings: list[Finding]
     summary: dict
     status: str
+    evaluator: dict
+    live_eval: dict
+    report_rows: list[dict]
     report: dict                   # written by the report agent after the code decided
     audit: dict                    # audit model stats (after compare)
     concerns: list[dict]           # verify model: reviewer answers that look wrong
@@ -79,7 +84,11 @@ def _extractor_choice() -> str:
     explicit = os.environ.get("EXTRACTOR")
     if explicit:
         return explicit.lower()
-    return "agent" if os.environ.get("LLM_PROVIDER") else "rules"
+    return "agent" if configured_provider() else "rules"
+
+
+def _legacy(config: RunnableConfig) -> bool:
+    return bool((config.get("configurable") or {}).get("legacy_review", False))
 
 
 def _parse(state: ReviewState, config: RunnableConfig) -> ReviewState:
@@ -129,10 +138,16 @@ def _extract(state: ReviewState, config: RunnableConfig) -> ReviewState:
             session = f"review-{rid}" if rid else None
             model, name = agent_factory() if agent_factory else get_chat_model(session_id=session)
             fallbacks = cfg.get("fallback_factory", lambda: get_fallback_models(session))()
+            if not _legacy(config):
+                from .evaluator import identity, reserved_model
+                reserved = reserved_model(cfg)
+                if reserved and reserved != identity(name):
+                    fallbacks = [(m, label) for m, label in fallbacks if identity(label) != reserved]
             sink = emit if hasattr(emit, "forward") else AguiSink(lambda e: None)
             out = run_agent(model, name, state["sections"], state["policy"], sink, fallbacks=fallbacks,
                             should_cancel=cfg.get("should_cancel"), recorder=cfg.get("recorder"),
-                            progress=cfg.get("progress"), breaker=cfg.get("breaker"))
+                            progress=cfg.get("progress"), breaker=cfg.get("breaker"),
+                            rules_crosscheck=_legacy(config), correct_basis=not _legacy(config))
             stats = out["stats"]
             name = (stats.get("models_used") or [name])[-1]       # the model that actually answered
             emit("extract", status="ok" if stats["stop_reason"] == "finished" and not stats["cross_check_added"] else "warn",
@@ -182,6 +197,21 @@ def _extract(state: ReviewState, config: RunnableConfig) -> ReviewState:
             "extractor": "rules (LLM fallback)" if llm_error else "rules"}
 
 
+def _evaluator(state: ReviewState, config: RunnableConfig) -> ReviewState:
+    if _legacy(config):
+        return {}
+    from .evaluator import read
+
+    _start(config, "evaluator")
+    cfg = config.get("configurable") or {}
+    evt = _emit(config)
+    result = read(state["sections"], evt, cfg)
+    evt("evaluator", status="ok" if result["status"] == "available" else "skipped",
+        detail={"model": result.get("model"), "reason": result.get("reason"), "requirements": len(result["requirements"]),
+                "status": result["status"]})
+    return {"evaluator": result}
+
+
 def _ground(state: ReviewState, config: RunnableConfig) -> ReviewState:
     _start(config, "ground")
     stats = state.get("extract_stats") or {}
@@ -204,7 +234,7 @@ def _compare(state: ReviewState, config: RunnableConfig) -> ReviewState:
     t = time.perf_counter()
     human = {int(k): v for k, v in (state.get("human") or {}).items()}
     findings = compare(state["requirements"], state["policy"], human=human, flags=state.get("flags") or [])
-    raw = [check(r, state["policy"])[0] if r.kind != "other" else "needs_human" for r in state["requirements"]]
+    raw = [check(r, state["policy"])[0] for r in state["requirements"]]
     elapsed = (time.perf_counter() - t) * 1000
     _emit(config)("compare", detail={"rules_applied": len(findings),
                                       "met": raw.count("met"), "not_met": raw.count("not_met")},
@@ -212,8 +242,40 @@ def _compare(state: ReviewState, config: RunnableConfig) -> ReviewState:
     return {"findings": findings}
 
 
+def _crosscheck(state: ReviewState, config: RunnableConfig) -> ReviewState:
+    if _legacy(config):
+        return {}
+    from .evaluator import identity
+
+    _start(config, "crosscheck")
+    evaluation = state.get("evaluator") or {"status": "unavailable", "reason": "No evaluator reading", "requirements": [], "stats": {}}
+    main_stats = state.get("extract_stats") or {}
+    label = evaluation.get("model")
+    if label and identity(label) in {identity(m) for m in main_stats.get("models_used", [])}:
+        evaluation = {**evaluation, "status": "unavailable", "reason": "Evaluator and main used the same model", "requirements": []}
+        _emit(config)("evaluator", status="skipped", detail={"model": label, "reason": evaluation["reason"]})
+    primary_rules = str(state.get("extractor", "")).startswith("rules")
+    rules = state["requirements"] if primary_rules else extract_requirements(state["sections"])
+    reqs, live, indexes = reconcile(state["requirements"], evaluation, rules, state["policy"], primary_rules=primary_rules)
+    stats = evaluation.get("stats") or {}
+    live["usage"] = {"main": {"tokens": main_stats.get("tokens"), "cost": main_stats.get("cost_usd")},
+                     "evaluator": {"tokens": stats.get("tokens"), "cost": stats.get("cost_usd")}}
+    live["tokens"] = sum(s.get("tokens") or 0 for s in (main_stats, stats))
+    costs = [s.get("cost_usd") for s in (main_stats, stats) if s.get("steps")]
+    live["cost"] = sum(costs) if all(c is not None for c in costs) else None
+    flags = remap_flags(state.get("flags") or [], indexes)
+    findings = compare(reqs, state["policy"], flags=flags, shadow=shadow_index(live))
+    emit = _emit(config)
+    emit("crosscheck", status="warn" if any(live["counts"][k] for k in ("miss", "extra", "conflict")) else
+         "ok" if live["status"] == "available" else "skipped",
+         detail={"counts": live["counts"], "reason": live["reason"], "agreement_rate": live["agreement_rate"]})
+    if hasattr(emit, "custom"):
+        emit.custom("live_eval", live)
+    return {"requirements": reqs, "findings": findings, "flags": flags, "live_eval": live, "evaluator": evaluation}
+
+
 def _gate(state: ReviewState, config: RunnableConfig, findings) -> None:
-    raw = [check(r, state["policy"])[0] if r.kind != "other" else "needs_human" for r in state["requirements"]]
+    raw = [check(r, state["policy"])[0] for r in state["requirements"]]
     downgraded = sum(1 for r, f in zip(raw, findings) if r != f.status)
     _start(config, "gate")
     _emit(config)("gate", status="warn" if downgraded else "ok",
@@ -232,6 +294,10 @@ def _audit(state: ReviewState, config: RunnableConfig) -> ReviewState:
     t = time.perf_counter()
     cfg = config.get("configurable") or {}
     added, stats = audit(state["sections"], state["policy"], state["requirements"], cfg, _session(config))
+    if not _legacy(config):
+        added = new_audit_items(state["requirements"], added)
+        if stats.get("ok"):
+            stats["added"] = len(added)
     _emit(config)("audit", status="skipped" if not stats.get("ok") and stats.get("skipped") else
                   "warn" if added or not stats.get("ok") else "ok",
                   detail=stats, duration_ms=(time.perf_counter() - t) * 1000)
@@ -240,7 +306,7 @@ def _audit(state: ReviewState, config: RunnableConfig) -> ReviewState:
         return {"audit": stats}
     reqs = state["requirements"] + added
     human = {int(k): v for k, v in (state.get("human") or {}).items()}
-    findings = compare(reqs, state["policy"], human=human, flags=state.get("flags") or [])
+    findings = compare(reqs, state["policy"], human=human, flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))
     _gate({**state, "requirements": reqs}, config, findings)
     return {"audit": stats, "requirements": reqs, "findings": findings}
 
@@ -269,6 +335,7 @@ def review_items(state: ReviewState) -> list[dict]:
     """What a reviewer is asked to settle: findings that need a human and that a person can decide."""
     from .decisions import Decision
     items = []
+    shadow = shadow_index(state.get("live_eval"))
     for f in state["findings"]:
         if not Decision(f.status, f.reason, f.rule).asks_human:
             continue
@@ -277,15 +344,37 @@ def review_items(state: ReviewState) -> list[dict]:
                   "rules extractor" if str(state.get("extractor", "")).startswith("rules") else "agent")
         items.append({"index": f.requirement_index, "line": r.line, "kind": r.kind, "value": r.value,
                       "anchor": r.source_anchor, "quote": r.source_text, "rule": f.rule, "reason": f.reason,
-                      "source": source})
+                      "source": "cross-check" if f.rule in ("R1.shadow", "R1.conflict", "R1.extra") else source,
+                      "readings": shadow.get(f.requirement_index)})
     return items
+
+
+def _adjudicated(state: ReviewState, human: dict) -> list[Requirement]:
+    requirements = list(state["requirements"])
+    shadows = shadow_index(state.get("live_eval"))
+    for i, answer in human.items():
+        idx = int(i)
+        chosen = answer.get("reading")
+        reading = shadows.get(idx, {}).get(chosen) if chosen else None
+        if reading:
+            requirements[idx] = requirements[idx].model_copy(update={
+                "line": reading["line"], "kind": reading["kind"], "value": reading["value"],
+                "source_anchor": reading["anchor"], "source_text": reading["quote"]})
+    return requirements
+
+
+def _answer(a: dict) -> dict:
+    answer = {"decision": a["decision"], "note": a.get("note", "")}
+    if a.get("reading") in ("main", "evaluator", "rules"):
+        answer["reading"] = a["reading"]
+    return answer
 
 
 def _review_again(state: ReviewState, config: RunnableConfig) -> ReviewState:
     """Second (last) round: only the answers the verify model questioned, with its reason."""
     _start(config, "review")
     byi = {i["index"]: i for i in review_items({**state, "findings": compare(
-        state["requirements"], state["policy"], flags=state.get("flags") or [])})}
+        state["requirements"], state["policy"], flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))})}
     items = []
     for c in state["concerns"]:
         r = state["requirements"][c["index"]]
@@ -296,16 +385,20 @@ def _review_again(state: ReviewState, config: RunnableConfig) -> ReviewState:
     human = dict(state["human"])
     item_ids = {it["index"] for it in items}
     answered = {
-        str(a["index"]): {"decision": a["decision"], "note": a.get("note", "")}
+        str(a["index"]): _answer(a)
         for a in answers
         if a.get("index") in item_ids and a.get("decision") in ("met", "not_met", "needs_human", "not_a_requirement")
     }
+    for i, answer in answered.items():
+        if "reading" not in answer and human.get(i, {}).get("reading"):
+            answer["reading"] = human[i]["reading"]
     human.update(answered)
-    findings = compare(state["requirements"], state["policy"], human={int(k): v for k, v in human.items()},
-                       flags=state.get("flags") or [])
+    requirements = _adjudicated(state, human)
+    findings = compare(requirements, state["policy"], human={int(k): v for k, v in human.items()},
+                       flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))
     changed = sum(1 for c in state["concerns"] if human.get(str(c["index"]), {}).get("decision") != c["previous"])
     _emit(config)("review", detail={"round": 2, "items": len(items), "answered": len(answered), "changed": changed})
-    return {"human": human, "findings": findings, "reverified": True}
+    return {"human": human, "findings": findings, "requirements": requirements, "reverified": True}
 
 
 def _review(state: ReviewState, config: RunnableConfig) -> ReviewState:
@@ -320,14 +413,15 @@ def _review(state: ReviewState, config: RunnableConfig) -> ReviewState:
         return {}
     _start(config, "review")
     answers = interrupt({"items": items, "flags": state.get("flags") or []})     # ← the run pauses here
-    human = {str(a["index"]): {"decision": a["decision"], "note": a.get("note", "")} for a in answers
+    human = {str(a["index"]): _answer(a) for a in answers
              if a.get("decision") in ("met", "not_met", "needs_human", "not_a_requirement")}
-    findings = compare(state["requirements"], state["policy"], human={int(k): v for k, v in human.items()},
-                       flags=state.get("flags") or [])
+    requirements = _adjudicated(state, human)
+    findings = compare(requirements, state["policy"], human={int(k): v for k, v in human.items()},
+                       flags=state.get("flags") or [], shadow=shadow_index(state.get("live_eval")))
     _emit(config)("review", detail={"items": len(items), "answered": len(human),
                                     "decisions": {d: sum(1 for v in human.values() if v["decision"] == d) for d in
                                                   ("met", "not_met", "needs_human", "not_a_requirement")}})
-    return {"human": human, "findings": findings}
+    return {"human": human, "findings": findings, "requirements": requirements}
 
 
 def _summarize(state: ReviewState, config: RunnableConfig) -> ReviewState:
@@ -345,7 +439,8 @@ def _summarize(state: ReviewState, config: RunnableConfig) -> ReviewState:
     from .decisions import Decision
     decisions = [Decision(f.status, f.reason, f.rule) for f in state["findings"]]
     unresolved_flags = [] if state.get("human") else flags        # a reviewer has seen the flags
-    unchecked = "LLM fallback" in str(state.get("extractor", "")) and not (state.get("audit") or {}).get("ok")
+    unchecked = ("LLM fallback" in str(state.get("extractor", "")) and not (state.get("audit") or {}).get("ok")
+                 and (state.get("live_eval") or {}).get("status") != "available")
     status, note = decide_review(decisions, len(state["requirements"]), unresolved_flags, unchecked)
     if note:
         counts["note"] = note
@@ -395,34 +490,54 @@ def _report(state: ReviewState, config: RunnableConfig) -> ReviewState:
                        session=f"review-{rid}" if rid else None)
     emit("report", detail={"source": rep["source"], "gaps": len(rep["gaps"]), "open": len(rep["open"])},
          duration_ms=(time.perf_counter() - t) * 1000)
-    if hasattr(emit, "custom"):
+    if _legacy(config) and hasattr(emit, "custom"):
         emit.custom("report", rep)
-    return {"report": rep}
+    return {"report": rep, "report_rows": rows}
+
+
+def _judge(state: ReviewState, config: RunnableConfig) -> ReviewState:
+    if _legacy(config):
+        return {}
+    from .judge import judge
+
+    _start(config, "judge")
+    emit, cfg = _emit(config), config.get("configurable") or {}
+    report, faithfulness, health = judge(state, cfg, _session(config))
+    live = {**(state.get("live_eval") or {}), "report_faithfulness": faithfulness, "run_health": health}
+    emit("judge", status="warn" if faithfulness["replaced"] else "ok",
+         detail={"replaced": faithfulness["replaced"], "clarity": faithfulness["clarity"], "health": health["score"]})
+    if hasattr(emit, "custom"):
+        emit.custom("report", report)
+        emit.custom("live_eval", live)
+    return {"report": report, "live_eval": live}
 
 
 def build_graph(checkpointer=None):
     g = StateGraph(ReviewState)
     for name, fn in [("parse", _parse), ("extract", _extract), ("ground", _ground),
-                     ("compare", _compare), ("audit", _audit), ("review", _review), ("verify", _verify),
-                     ("summarize", _summarize), ("report", _report)]:
+                     ("evaluator", _evaluator), ("compare", _compare), ("crosscheck", _crosscheck), ("audit", _audit), ("review", _review), ("verify", _verify),
+                     ("summarize", _summarize), ("report", _report), ("judge", _judge)]:
         g.add_node(name, fn)
     g.set_entry_point("parse")
     g.add_edge("parse", "extract")
+    g.add_edge("parse", "evaluator")
     g.add_edge("extract", "ground")
-    g.add_edge("ground", "compare")
-    g.add_edge("compare", "audit")
+    g.add_edge(["ground", "evaluator"], "compare")
+    g.add_edge("compare", "crosscheck")
+    g.add_edge("crosscheck", "audit")
     g.add_edge("audit", "review")
     g.add_edge("review", "verify")
     g.add_conditional_edges("verify", _after_verify, {"review": "review", "summarize": "summarize"})
     g.add_edge("summarize", "report")
-    g.add_edge("report", END)
+    g.add_edge("report", "judge")
+    g.add_edge("judge", END)
     return g.compile(checkpointer=checkpointer)
 
 
 GRAPH = build_graph()
 
 
-def run_review(contract_text: str, policy: dict, emit: Emit | None = None, llm_factory=None,
+def run_review(contract_text: str, policy: dict | list[dict], emit: Emit | None = None, llm_factory=None,
                agent_model_factory=None, fallback_factory=None, *, checkpointer=None, thread_id: str | None = None,
                resume: list | None = None, human_review: bool | None = None, hooks: dict | None = None) -> ReviewState:
     """Without a checkpointer: one straight run (tests, scripts).
@@ -431,7 +546,13 @@ def run_review(contract_text: str, policy: dict, emit: Emit | None = None, llm_f
     hooks (all optional): should_cancel, recorder, progress, breaker (see agent.harness.run_agent_async)."""
     if human_review is None:
         human_review = os.environ.get("HUMAN_REVIEW", "on").lower() not in ("off", "0", "false")
-    configurable = {"emit": emit or _noop, "human_review": bool(checkpointer) and human_review}
+    from .evaluator import identity, model_identity
+
+    main_provider = configured_provider()
+    configured_main = model_identity(main_provider, os.environ.get("LLM_MODEL")) if main_provider else None
+    configurable = {"emit": emit or _noop, "human_review": bool(checkpointer) and human_review,
+                    "legacy_review": os.environ.get("REVIEW_LEGACY") == "on",
+                    "main_model_identity": configured_main if not agent_model_factory and _extractor_choice() == "agent" else None}
     if fallback_factory:
         configurable["fallback_factory"] = fallback_factory
     if llm_factory:
@@ -439,8 +560,10 @@ def run_review(contract_text: str, policy: dict, emit: Emit | None = None, llm_f
     if agent_model_factory:
         configurable["agent_model_factory"] = agent_model_factory
     configurable.update({k: v for k, v in (hooks or {}).items() if v is not None})
+    if configurable.get("main_label"):
+        configurable["main_model_identity"] = identity(configurable["main_label"])
     if checkpointer is None:
-        return GRAPH.invoke({"contract_text": contract_text, "policy": Policy.model_validate(policy)},
+        return GRAPH.invoke({"contract_text": contract_text, "policy": parse_policy(policy)},
                             config={"configurable": configurable})
     graph = build_graph(checkpointer)
     config = {"configurable": {**configurable, "thread_id": thread_id}}
@@ -449,7 +572,7 @@ def run_review(contract_text: str, policy: dict, emit: Emit | None = None, llm_f
     elif graph.get_state(config).next:                              # an earlier attempt stopped mid-way
         out = graph.invoke(None, config)
     else:
-        out = graph.invoke({"contract_text": contract_text, "policy": Policy.model_validate(policy)}, config)
+        out = graph.invoke({"contract_text": contract_text, "policy": parse_policy(policy)}, config)
     if out.get("__interrupt__"):
         out["interrupt"] = out["__interrupt__"][0].value
     return out

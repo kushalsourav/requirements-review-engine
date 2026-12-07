@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from ..compare import check
 from ..extract_llm import ground
 from ..parse import split_sentences
-from ..schemas import Policy, Requirement, Section
+from ..basis import quote_basis
+from ..schemas import PolicyInput, Requirement, Section
 
 LineT = Literal["general_liability", "tech_eo", "cyber", "dno", "epl", "auto", "workers_comp", "umbrella", "any"]
 KindT = Literal["coverage_limit", "additional_insured", "waiver_of_subrogation", "primary_noncontributory",
@@ -30,7 +31,7 @@ KindT = Literal["coverage_limit", "additional_insured", "waiver_of_subrogation",
 @dataclass
 class ToolContext:
     sections: list[Section]
-    policy: Policy
+    policy: PolicyInput | None
     requirements: list[Requirement] = field(default_factory=list)
     flags: list[dict] = field(default_factory=list)
     rejected: list[dict] = field(default_factory=list)
@@ -49,6 +50,8 @@ class ToolContext:
     resumed_from: int = 0             # requirements carried over from a crashed attempt
     self_review: bool = True          # first finish() returns a checklist instead of finishing
     self_reviewed: bool = False
+    correct_basis: bool = True
+    basis_corrections: list[dict] = field(default_factory=list)
 
     def section(self, anchor: str) -> Optional[Section]:
         a = anchor.strip().lower()
@@ -323,9 +326,14 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
             return f"REJECTED ({_what(kw)}): {'.'.join(str(x) for x in err['loc'])}: {err['msg']}"
         value: dict = {}
         problems = []
+        basis_fix = None
         if a.kind == "coverage_limit":
             amount = _num(a.amount)
             basis = str(a.basis or "").strip().lower().replace(" ", "_").replace("-", "_")
+            from_quote = quote_basis(a.quote, amount) if ctx.correct_basis else None
+            if from_quote and from_quote != basis:
+                basis_fix = {"from": basis or None, "to": from_quote, "anchor": a.anchor, "quote": a.quote}
+                basis = from_quote
             floor = bool(re.search(r"greater of|whichever is (?:greater|higher)|not less than the greater", str(a.quote), re.I))
             if floor and not basis:
                 basis = "per_claim"            # "the cyber limit shall be the greater of $5M or ..." names no basis
@@ -382,6 +390,8 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
             return f"REJECTED ({_what(kw)}): {e.errors()[0]['msg']}"
         from ..carrier_rules import normalize_carrier_requirement
         req = normalize_carrier_requirement(req)
+        if basis_fix:
+            ctx.basis_corrections.append(basis_fix)
         for i, r in enumerate(ctx.requirements):
             r = normalize_carrier_requirement(r)
             if (r.line, r.kind, r.value) == (req.line, req.kind, req.value):
@@ -389,7 +399,8 @@ def build_tools(ctx: ToolContext) -> list[StructuredTool]:
         ctx.requirements.append(req)
         i = len(ctx.requirements) - 1
         moved = f" (anchor corrected to {anchor})" if anchor != a.anchor else ""
-        return f"OK {_short_req(i, req)}{moved}"
+        correction = f" (basis corrected from the quote to {basis_fix['to']})" if basis_fix else ""
+        return f"OK {_short_req(i, req)}{moved}{correction}"
 
     def record_requirement(**kw) -> str:
         """Record ONE insurance requirement. Prefer record_requirements to record many at once."""

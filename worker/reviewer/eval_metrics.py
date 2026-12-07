@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
+from .basis import comparable_basis
+
 VERDICTS = ("met", "not_met", "needs_human", "missing")
 STATUS = VERDICTS[:-1]
 FIELDS = ("amount", "basis", "line")
@@ -22,7 +24,8 @@ def ratio(n, d):
 
 def identity(item: dict) -> tuple:
     kind, values = item["kind"], item.get("value") or {}
-    return (kind, item["line"], *(values.get(field) for field in IDENTITY_FIELDS.get(kind, ())))
+    return (kind, item["line"], *(comparable_basis(values.get(field)) if field == "basis" else values.get(field)
+                                 for field in IDENTITY_FIELDS.get(kind, ())))
 
 
 def match(gold: list[dict], predicted: list[dict]) -> dict[int, int]:
@@ -188,5 +191,36 @@ def combine(valid: list[dict]) -> dict:
         metrics[key] = sum(values) if values and all(v is not None for v in values) else None
     metrics["avg_cost_usd"] = ratio(metrics["cost_usd"], len(valid)) if metrics["cost_usd"] is not None else None
     metrics["avg_seconds"] = ratio(metrics["seconds"], len(valid)) if metrics["seconds"] is not None else None
+    evaluator = [t["metrics"]["evaluator"] for t in valid if t["metrics"].get("evaluator")]
+    shadow = {key: sum(row[key] for row in evaluator) for key in
+              ("gold", "extracted", "matched", "conflicts", "confirmed_conflicts")}
+    metrics["evaluator"] = {
+        **shadow,
+        "trials": len(evaluator),
+        "recall": ratio(shadow["matched"], shadow["gold"]),
+        "precision": ratio(shadow["matched"], shadow["extracted"]),
+        "conflict_precision": ratio(shadow["confirmed_conflicts"], shadow["conflicts"]),
+    } if evaluator else None
     metrics["fallback_rate"] = ratio(metrics["fallbacks"], len(valid)) if metrics["fallbacks"] is not None else None
     return metrics
+
+
+
+def score_evaluator(gold: list[dict], live: dict) -> dict | None:
+    """Score the independent reading, and check flagged conflicts against full gold cases."""
+    if live.get("status") != "available":
+        return None
+    items = live["items"]
+    predicted = [i["evaluator"] for i in items if i.get("evaluator")]
+    result = {"gold": len(gold), "extracted": len(predicted), "matched": len(match(gold, predicted)),
+              "conflicts": 0, "confirmed_conflicts": 0}
+    for item in items:
+        main, independent = item.get("main"), item.get("evaluator")
+        if item["state"] != "CONFLICT" or not main or not independent:
+            continue
+        if identity(main) == identity(independent) and main["status"] == independent["status"]:
+            continue
+        result["conflicts"] += 1
+        correct = any(identity(g) == identity(main) and g["status"] == main["status"] for g in gold) if main else False
+        result["confirmed_conflicts"] += int(not correct)
+    return result

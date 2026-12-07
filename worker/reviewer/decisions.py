@@ -27,11 +27,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from .schemas import Policy, Requirement
+from .schemas import PolicyInput, Requirement
 
 CONFIDENCE_THRESHOLD = 0.75
 
-HUMAN_REVIEW_RULES = {"R1.cross_check", "R1.audit", "R2.other", "R2.flag", "R2.floor", "R3.confidence"}
+SHADOW_RULES = {"POSSIBLE_MISS": "R1.shadow", "POSSIBLE_EXTRA": "R1.extra", "CONFLICT": "R1.conflict"}
+
+HUMAN_REVIEW_RULES = {*SHADOW_RULES.values(), "R1.cross_check", "R1.audit", "R2.other", "R2.flag", "R2.floor", "R3.confidence"}
 
 
 @dataclass(frozen=True)
@@ -57,12 +59,13 @@ def _policy_rule(req: Requirement, status: str) -> str:
     }.get(req.kind, "R4.other")
 
 
-def decide_requirement(req: Requirement, policy: Policy, flagged_anchors: set[str] | frozenset = frozenset(),
-                       human: Optional[dict] = None, flagged: Optional[bool] = None) -> Decision:
+def decide_requirement(req: Requirement, policy: PolicyInput, flagged_anchors: set[str] | frozenset = frozenset(),
+                       human: Optional[dict] = None, flagged: Optional[bool] = None,
+                       shadow: Optional[dict] = None) -> Decision:
     """`flagged` (when given) says whether a flag names this requirement; otherwise a flag on its
     section counts (flags without requirement ids)."""
     from .carrier_rules import bans_rrg, normalize_carrier_requirement
-    from .compare import check   # the R4 rules themselves
+    from .compare import check, is_statutory
 
     if human:
         verdict = human["decision"]
@@ -72,7 +75,12 @@ def decide_requirement(req: Requirement, policy: Policy, flagged_anchors: set[st
         return Decision(verdict, f"Decided by reviewer.{note}", "R0.human")
 
     req = normalize_carrier_requirement(req)
-    status, reason, citation = check(req, policy) if req.kind != "other" else ("needs_human", "", None)
+    if shadow and shadow["state"] in SHADOW_RULES:
+        return Decision("needs_human", shadow["reason"], SHADOW_RULES[shadow["state"]])
+    statutory = is_statutory(req)
+    status, reason, citation = check(req, policy) if req.kind != "other" or statutory else ("needs_human", "", None)
+    if statutory and status != "needs_human":
+        return Decision(status, reason, "R4.statutory", citation)
     if status == "not_met" and "has no" in reason and "coverage" in reason and req.kind == "coverage_limit":
         rule = "R4.missing_line"
     else:

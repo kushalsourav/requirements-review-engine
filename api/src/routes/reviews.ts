@@ -57,7 +57,10 @@ reviewRoutes.get("/:id", async (c) => {
   const review = await db.query.reviews.findFirst({ where: eq(reviews.id, id) });
   if (!review) return c.json({ error: "not_found" }, 404);
 
-  const reqs = await db.select().from(requirements).where(eq(requirements.reviewId, id));
+  const reqs = await db.select().from(requirements).where(eq(requirements.reviewId, id)).orderBy(asc(requirements.findingIndex));
+  const [goldCase] = await sql`SELECT status, document->>'id' AS id FROM review_gold WHERE review_id = ${id}`;
+  const crosscheck = (review.liveEval as { items?: { requirement_index: number }[] } | null)?.items ?? [];
+  const readings = new Map(crosscheck.map((item) => [item.requirement_index, item]));
   const finds = await db.select().from(findings).where(eq(findings.reviewId, id));
   const byReq = new Map(finds.map((f) => [f.requirementId, f]));
 
@@ -73,11 +76,14 @@ reviewRoutes.get("/:id", async (c) => {
     created_at: review.createdAt,
     pending_review: review.status === "awaiting_human" ? review.pendingReview : null,
     report: review.report ?? null,
+    live_eval: review.liveEval ?? null,
+    gold_case: goldCase ?? null,
     cancel_requested: review.cancelRequested,
     findings: reqs.map((r) => {
       const f = byReq.get(r.id);
       return {
         finding_id: f?.id ?? null,
+        crosscheck: r.findingIndex == null ? null : readings.get(r.findingIndex) ?? null,
         line: r.line,
         kind: r.kind,
         required: r.value,
@@ -108,14 +114,28 @@ reviewRoutes.post("/:id/resume", async (c) => {
     if (!review) return { code: 404 as const, body: { error: "not_found" } };
     if (review.status !== "awaiting_human")
       return { code: 409 as const, body: { error: "not_awaiting_human", status: review.status } };
-    const asked = new Set<number>((review.pending_review?.items ?? []).map((i: any) => i.index));
-    const unknown = parsed.data.answers.filter((a) => !asked.has(a.index)).map((a) => a.index);
+    const items = (review.pending_review?.items ?? []) as { index: number; readings?: Record<string, unknown> }[];
+    const asked = new Map(items.map((item) => [item.index, item]));
+    const unknown = parsed.data.answers.filter((a) => !asked.has(a.index)
+      || (a.reading && !asked.get(a.index)?.readings?.[a.reading])).map((a) => a.index);
     if (unknown.length) return { code: 400 as const, body: { error: "unknown_items", indexes: unknown } };
     await tx.insert(jobs).values({ reviewId: id, kind: "resume", payload: parsed.data });
     await tx.update(reviews).set({ status: "queued", updatedAt: new Date() }).where(eq(reviews.id, id));
     return { code: 202 as const, body: { id, status: "queued", answers: parsed.data.answers.length } };
   });
   return c.json(result.body, result.code);
+});
+
+// Promote an adjudicated candidate into the benchmark catalog.
+reviewRoutes.post("/:id/gold/promote", async (c) => {
+  const id = c.req.param("id");
+  if (!UUID_RE.test(id)) return c.json({ error: "not_found" }, 404);
+  const [gold] = await sql`UPDATE review_gold
+    SET status = 'reviewed', document = jsonb_set(document, '{status}', '"reviewed"'::jsonb),
+        updated_at = now(), file_synced = false
+    WHERE review_id = ${id}
+    RETURNING status, document->>'id' AS id`;
+  return gold ? c.json(gold) : c.json({ error: "no_gold_candidate" }, 404);
 });
 
 // POST /reviews/:id/cancel — stop a review.
@@ -152,8 +172,8 @@ reviewRoutes.get("/:id/model-calls", async (c) => {
   if (!UUID_RE.test(id)) return c.json({ error: "not_found" }, 404);
   const full = c.req.query("full") === "1";
   const rows = full
-    ? await sql`select attempt, step, model, planning, ms, request, response, at from model_calls where review_id = ${id} order by attempt, step`
-    : await sql`select attempt, step, model, planning, ms, response, at from model_calls where review_id = ${id} order by attempt, step`;
+    ? await sql`select attempt, step, role, model, planning, ms, request, response, at from model_calls where review_id = ${id} order by attempt, step`
+    : await sql`select attempt, step, role, model, planning, ms, response, at from model_calls where review_id = ${id} order by attempt, step`;
   return c.json(rows);
 });
 
@@ -245,7 +265,7 @@ reviewRoutes.get("/:id/stream", async (c) => {
     let idle = 0;
     while (!done) {
       await stream.sleep(1000);
-      if (++idle % 15 === 0) await stream.write(": keep-alive\n\n");
+      if (++idle % 5 === 0) await stream.write(": keep-alive\n\n");
     }
     await chain;
     unsubscribe();

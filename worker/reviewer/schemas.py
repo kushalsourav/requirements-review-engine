@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 SCHEMA_VERSION = "1"
 
@@ -59,6 +59,7 @@ class Coverage(BaseModel):
     per_occurrence: Optional[float] = None
     per_claim: Optional[float] = None   # claims-made lines (E&O, cyber, D&O); falls back to per_occurrence
     aggregate: Optional[float] = None
+    statutory: Optional[bool] = None  # explicit coverage at the statutory workers’ compensation limits
     form: Optional[str] = None
     endorsements: list[str] = Field(default_factory=list)
 
@@ -68,6 +69,25 @@ class Policy(BaseModel):
     carrier: Carrier
     notice_of_cancellation_days: Optional[int] = None
     coverages: list[Coverage]
+
+
+PolicyInput = Policy | list[Policy]
+_POLICY_INPUT = TypeAdapter(PolicyInput)
+
+
+def parse_policy(raw: dict | list[dict]) -> PolicyInput:
+    result = _POLICY_INPUT.validate_python(raw)
+    if result == []:
+        raise ValueError("at least one policy is required")
+    return result
+
+
+def policies(value: PolicyInput) -> list[Policy]:
+    return value if isinstance(value, list) else [value]
+
+
+def dump_policy(value: PolicyInput):
+    return _POLICY_INPUT.dump_python(value, mode="json")
 
 
 class Finding(BaseModel):

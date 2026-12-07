@@ -27,6 +27,13 @@ DEFAULT_MODELS = {
 PREVIEW = 1500
 
 
+def configured_provider() -> str:
+    explicit = os.environ.get("LLM_PROVIDER")
+    if explicit is not None:
+        return explicit.lower()
+    return "openrouter" if os.environ.get("OPENROUTER_API_KEY") else ""
+
+
 class LLMError(RuntimeError):
     """Carries the provider's full error body and call metadata up to the pipeline."""
 

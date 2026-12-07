@@ -2,7 +2,7 @@
 
 **Version:** see [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md). The running version is in `GET /health` and the UI header.
 
-Checks a client contract's insurance requirements against a customer's policy, and says exactly which requirements are met, which aren't, and which need a human, each with a citation to the contract section and the policy field behind it.
+Checks a client contract's insurance requirements against a customer's policy or policy bundle, and says exactly which requirements are met, which aren't, and which need a human, each with a citation to the contract section and the policy field behind it.
 
 **Why:** when a startup's enterprise customer or landlord sends insurance requirements, the insurer has to check the policy against every clause. When that check is wrong, the founder's deal stalls through rounds of email. This engine makes that check fast, cited and auditable.
 
@@ -147,9 +147,21 @@ Tests: `cd worker && pip install -r requirements.txt && pytest -q`
 | **not met** | Admitted carrier | Section 9.4 |
 | met | 30 days' notice of cancellation | Section 9.5 |
 
+## Live evaluation
+
+The Review screen streams two independent readings after contract parsing. The agent and evaluator use separate prompts and quote-grounded tools. The evaluator receives only the contract. The worker compares the two readings and the rules extractor, shows who supports each finding, and sends disputed rows to the reviewer.
+
+Set `OPENROUTER_API_KEY` and `GEMINI_API_KEY` in `.env`, then start the app with `docker compose up -d --build`. With a Gemini key the evaluator defaults to `gemini-3.5-flash`. Otherwise it uses the first configured `LLM_FALLBACKS` entry. Set `EVAL_PROVIDER` and `EVAL_MODEL` to choose it explicitly, or set `EVALUATOR=off` to disable it. The main agent reserves the evaluator model from its fallback chain. Same-model configurations, provider errors, and an absent evaluator appear as **Unavailable** on the Review screen.
+
+The scorecard tracks agreement, misses, extras, and conflicts. It also shows combined run behavior and report checks. The worker validates monetary amounts, day counts, and ratings against evidence and replaces unsupported text with template wording. A separate model call scores the corrected report’s clarity. Pricing depends on the provider’s usage data and configured prices.
+
+A reviewer can choose which grounded reading to use when fields conflict. The answers create an unreviewed record under `evals/gold/auto/`. **Promote to gold** makes it available to future benchmark runs. Promoted documents and their source reviews are stored locally. Auto-generated gold files are ignored by Git.
+
+Policy input accepts a JSON policy object or a list of policy objects. Line-specific checks use the policy carrying that coverage and carrier requirements are checked across all supplied policies. Try the lease with `samples/policy_lease_bundle.json` to see statutory workers' compensation decided from the separate WC policy.
+
 ## Evaluations
 
-Open **Evaluation** in the app header. The same page contains the runs list, a scorecard and confusion matrix, sortable case results, and a detail panel with links to each recorded review. Select two runs to compare case and verdict changes. The worker runs each trial through the standard review queue, and the page receives progress over SSE.
+Open **Benchmark** from the Review header, then follow the link to the full tables. The same page contains the runs list, a scorecard and confusion matrix, sortable case results, and a detail panel with links to each recorded review. Select two runs to compare case and verdict changes. The worker runs each trial through the standard review queue, and the page receives progress over SSE.
 
 ### Start offline
 
@@ -161,7 +173,7 @@ docker compose exec worker python -m reviewer.eval --label "Rules baseline" \
   --cases baseline --repeats 3 --extractor rules --simulate-reviewer
 ```
 
-`baseline` selects the six MSA, lease, and DPA pairs. `all` includes the five harder cases. Use comma-separated IDs, such as `msa_rrg,lease_admitted`, to select a subset. The offline agent plays fixed, grounded tool calls and uses synthetic token usage. It exercises the pipeline and the UI.
+`baseline` selects the six MSA, lease, and DPA pairs. `all` includes the five harder cases. Use comma-separated IDs, such as `msa_rrg,lease_admitted`, to select a subset. The scripted agent plays fixed, grounded tool calls and uses synthetic token usage. The UI labels these runs **PLUMBING CHECK (not a model)**, hides quality scores and excludes them from trends.
 
 ### Compare live models and feature switches
 
@@ -200,6 +212,7 @@ The DPA cases assume the personal-data condition applies. The lease checks gener
 - [x] Named rejections with exact-quote hints, unfixed-rejection guard, schedule-line rules, floors, dismissed status, report agent (0.7.3)
 - [x] Audit and verify model checks around the human review, repetition retry, V4, rules extractor fixes (0.7.4)
 - [x] Gold set, evaluation runner, and dashboard for model and rules comparisons (0.8.0)
+- [x] Independent evaluator, live cross-checks, adjudicated gold labels, report faithfulness, and policy bundles (0.9.0)
 - [ ] PDF input
 - [ ] Langfuse or LangSmith tracing
 - [ ] Day 4: AWS deployment, demo

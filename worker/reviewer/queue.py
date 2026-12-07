@@ -12,7 +12,7 @@ import json
 import psycopg
 from psycopg.rows import dict_row
 
-from .schemas import SCHEMA_VERSION
+from .schemas import SCHEMA_VERSION, policies
 
 STALE_AFTER = "5 minutes"
 
@@ -49,19 +49,19 @@ def complete(conn: psycopg.Connection, job: dict, result: dict) -> None:
         for table in ("findings", "requirements", "policy_terms"):
             cur.execute(f"DELETE FROM {table} WHERE review_id = %s", (review_id,))
 
-        policy = result["policy"]
-        for cov in policy.coverages:
-            cur.execute(
-                "INSERT INTO policy_terms (review_id, line, term, source_ref) VALUES (%s, %s, %s, %s)",
-                (review_id, cov.line, json.dumps(cov.model_dump()), f"{policy.policy_number} · {cov.form or cov.line}"),
-            )
+        for policy in policies(result["policy"]):
+            for cov in policy.coverages:
+                cur.execute(
+                    "INSERT INTO policy_terms (review_id, line, term, source_ref) VALUES (%s, %s, %s, %s)",
+                    (review_id, cov.line, json.dumps(cov.model_dump()), f"{policy.policy_number} · {cov.form or cov.line}"),
+                )
 
         req_ids: list[str] = []
-        for req in result["requirements"]:
+        for index, req in enumerate(result["requirements"]):
             cur.execute(
-                """INSERT INTO requirements (review_id, line, kind, value, source_text, source_anchor, confidence)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                (review_id, req.line, req.kind, json.dumps(req.value), req.source_text, req.source_anchor, req.confidence),
+                """INSERT INTO requirements (review_id, line, kind, value, source_text, source_anchor, confidence, finding_index)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                (review_id, req.line, req.kind, json.dumps(req.value), req.source_text, req.source_anchor, req.confidence, index),
             )
             req_ids.append(cur.fetchone()[0])
 
@@ -76,9 +76,10 @@ def complete(conn: psycopg.Connection, job: dict, result: dict) -> None:
 
         cur.execute(
             """UPDATE reviews SET status = %s, summary = %s, prompt_version = %s, schema_version = %s,
-                      extractor = %s, report = %s, error = NULL, pending_review = NULL, updated_at = now() WHERE id = %s""",
+                      extractor = %s, report = %s, live_eval = %s, error = NULL, pending_review = NULL, updated_at = now() WHERE id = %s""",
             (result["status"], json.dumps(result["summary"]), result["prompt_version"], SCHEMA_VERSION,
-             result["extractor"], json.dumps(result.get("report"), default=str) if result.get("report") else None, review_id),
+             result["extractor"], json.dumps(result.get("report"), default=str) if result.get("report") else None,
+             json.dumps(result.get("live_eval"), default=str) if result.get("live_eval") else None, review_id),
         )
         cur.execute("UPDATE jobs SET status = 'done', locked_at = NULL, last_error = NULL WHERE id = %s", (job["id"],))
         cur.execute("DELETE FROM agent_progress WHERE review_id = %s", (review_id,))
@@ -88,8 +89,9 @@ def pause(conn: psycopg.Connection, job: dict, result: dict) -> None:
     """The run stopped at the human-review step: the checkpoint holds its state; store what was asked."""
     with conn.transaction(), conn.cursor() as cur:
         cur.execute("""UPDATE reviews SET status = 'awaiting_human', pending_review = %s, extractor = %s,
-                              error = NULL, updated_at = now() WHERE id = %s""",
-                    (json.dumps(result["interrupt"], default=str), result.get("extractor"), job["review_id"]))
+                              live_eval = %s, error = NULL, updated_at = now() WHERE id = %s""",
+                    (json.dumps(result["interrupt"], default=str), result.get("extractor"),
+                     json.dumps(result.get("live_eval"), default=str) if result.get("live_eval") else None, job["review_id"]))
         cur.execute("UPDATE jobs SET status = 'done', locked_at = NULL, last_error = NULL WHERE id = %s", (job["id"],))
 
 
@@ -178,11 +180,28 @@ class PgProgress:
         self.conn.execute("DELETE FROM agent_progress WHERE review_id = %s", (self.review_id,))
 
 
-def model_call_recorder(conn: psycopg.Connection, review_id, attempt: int):
+def model_call_recorder(conn: psycopg.Connection, review_id, attempt: int, role: str = "main"):
     def record(call: dict) -> None:
         conn.execute(
-            """INSERT INTO model_calls (review_id, attempt, step, model, planning, ms, request, response)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            """INSERT INTO model_calls (review_id, attempt, step, model, planning, ms, request, response, role)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (review_id, attempt, call["step"], call.get("model"), bool(call.get("planning")), call.get("ms"),
-             json.dumps(call["request"], default=str), json.dumps(call["response"], default=str)))
+             json.dumps(call["request"], default=str), json.dumps(call["response"], default=str), role))
+    return record
+
+
+
+def auxiliary_recorder(conn: psycopg.Connection, review_id, attempt: int):
+    from collections import Counter
+    from langchain_core.messages import message_to_dict, messages_to_dict
+
+    steps = Counter()
+
+    def record(stage, name, messages, reply, elapsed_ms):
+        steps[stage] += 1
+        model_call_recorder(conn, review_id, attempt, role=stage)({
+            "step": steps[stage], "model": name, "ms": elapsed_ms,
+            "request": {"messages": messages_to_dict(messages)},
+            "response": [message_to_dict(reply)] if reply is not None else [],
+        })
     return record

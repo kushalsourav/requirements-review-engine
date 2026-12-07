@@ -15,9 +15,10 @@ import json
 import logging
 import os
 import re
+import time
 
 from .compare import check
-from .schemas import Policy, Requirement, Section
+from .schemas import PolicyInput, Requirement, Section, dump_policy
 
 log = logging.getLogger("reviewer.checks")
 
@@ -51,7 +52,9 @@ def _model(cfg: dict, key: str, session: str | None):
         return cfg[key]()
     if cfg.get("check_model_factory"):
         return cfg["check_model_factory"]()
-    provider = os.environ.get("LLM_PROVIDER", "").lower()
+    from .llm import configured_provider
+
+    provider = configured_provider()
     if not provider or provider == "scripted":
         return None
     from .agent.models import get_chat_model
@@ -74,10 +77,16 @@ def _json(text: str) -> dict | None:
 def invoke_check(model, name: str, stage: str, cfg: dict, messages):
     """Optional observation of auxiliary calls for evaluation accounting."""
     msg = None
+    started = time.perf_counter()
     try:
         msg = model.invoke(messages)
         return msg
     finally:
+        if record := cfg.get("auxiliary_recorder"):
+            try:
+                record(stage, name, messages, msg, round((time.perf_counter() - started) * 1000))
+            except Exception as exc:
+                log.warning("could not record %s call: %s", stage, type(exc).__name__)
         if observe := cfg.get("observe_model_call"):
             try:
                 observe(stage, name, msg)
@@ -97,7 +106,7 @@ def _enabled(name: str) -> bool:
 
 
 # ---------------------------------------------------------------- audit
-def audit(sections: list[Section], policy: Policy, requirements: list[Requirement], cfg: dict,
+def audit(sections: list[Section], policy: PolicyInput, requirements: list[Requirement], cfg: dict,
           session: str | None = None) -> tuple[list[Requirement], dict]:
     """Returns (requirements to add, stats)."""
     if not _enabled("AUDIT"):
@@ -158,7 +167,7 @@ def audit(sections: list[Section], policy: Policy, requirements: list[Requiremen
 
 
 # ---------------------------------------------------------------- verify
-def verify(requirements: list[Requirement], policy: Policy, human: dict, cfg: dict,
+def verify(requirements: list[Requirement], policy: PolicyInput, human: dict, cfg: dict,
            describe, session: str | None = None) -> tuple[list[dict], dict]:
     """human: {index: {"decision", "note"}}. Returns (concerns, stats). A concern only counts if it
     names an answered item and suggests a different decision."""
@@ -177,12 +186,12 @@ def verify(requirements: list[Requirement], policy: Policy, human: dict, cfg: di
     lines = []
     for i, a in sorted(answered.items()):
         r = requirements[i]
-        status, reason, _ = check(r, policy) if r.kind != "other" else ("needs_human", "no automatic check", None)
+        status, reason, _ = check(r, policy)
         lines.append(json.dumps({"index": i, "requirement": describe(r), "line": r.line, "kind": r.kind,
                                  "anchor": r.source_anchor, "contract_quote": r.source_text,
                                  "code_check": f"{status}: {reason}", "reviewer_answer": a["decision"],
                                  "reviewer_note": a.get("note", "")}))
-    user = f"POLICY DATA:\n{policy.model_dump_json(indent=1)}\n\nANSWERS:\n" + "\n".join(lines)
+    user = f"POLICY DATA:\n{json.dumps(dump_policy(policy), indent=1)}\n\nANSWERS:\n" + "\n".join(lines)
     try:
         data, text, usage = _ask(model, name, "verify", cfg, VERIFY_SYSTEM, user)
     except Exception as e:  # noqa: BLE001

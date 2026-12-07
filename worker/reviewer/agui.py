@@ -29,8 +29,8 @@ from ag_ui.core import (
 
 Writer = Callable[[dict], None]
 
-PIPELINE = ["claim", "parse", "extract", "ground", "compare", "audit", "gate", "review", "verify", "summarize", "report",
-            "persist"]
+PIPELINE = ["claim", "parse", "extract", "evaluator", "ground", "compare", "crosscheck", "audit", "gate", "review", "verify", "summarize", "report",
+            "judge", "persist"]
 # Events from the inner agent run that the outer review run already covers
 # The inner agent's own RUN_* events are dropped: the job's run is the outer one. (An inner RUN_ERROR
 # used to reach the UI as "attempt failed" although the job was not retried; the harness reports it
@@ -44,12 +44,16 @@ def encode(event: BaseEvent) -> dict:
 
 
 class AguiSink:
-    def __init__(self, writer: Writer, thread_id: str = "local", run_id: str = "local"):
+    def __init__(self, writer: Writer, thread_id: str = "local", run_id: str = "local", source: str = "main"):
         self.writer, self.thread_id, self.run_id = writer, thread_id, run_id
         self._started: dict[str, float] = {}
+        self.source = source
 
     def send(self, event: BaseEvent) -> None:
-        self.writer(encode(event))
+        self.writer({**encode(event), "source": self.source})
+
+    def for_source(self, source: str):
+        return AguiSink(self.writer, self.thread_id, self.run_id, source)
 
     # ---- run lifecycle ----
     def run_started(self, attempt: int = 1, max_attempts: int = 1) -> None:

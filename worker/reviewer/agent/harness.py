@@ -43,8 +43,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from ..cost import review_cost
 from ..errors import Cancelled
 from ..extract_rules import extract_requirements
-from ..schemas import Policy, Requirement, Section
-from .tools import ToolContext, build_tools
+from ..schemas import PolicyInput, Requirement, Section
+from .tools import open_rejections, ToolContext, build_tools
 
 log = logging.getLogger("reviewer.agent")
 AGENT_VERSION = "agent-v7"
@@ -235,6 +235,7 @@ class HarnessMiddleware(AgentMiddleware):
         self.should_cancel, self.recorder, self.progress = should_cancel, recorder, progress
         self.just_planned = False
         self.step = 0
+        self.model_calls = 0
         self.repetition_retried = False
         self.last_call_at = 0.0
         self.calls: dict[str, int] = {}
@@ -273,7 +274,7 @@ class HarnessMiddleware(AgentMiddleware):
             request = request.override(tools=[], system_prompt=(request.system_prompt or "") + PLAN_NOTE)
         self.step += 1
         started = time.monotonic()
-        response = await self._call_model(request, handler)
+        response = await self._call_model(request, handler, planning)
         msgs = getattr(response, "result", None) or []
         if planning:
             self.ctx.planned = True
@@ -283,18 +284,23 @@ class HarnessMiddleware(AgentMiddleware):
                 self.just_planned = True
                 await adispatch_custom_event("harness.plan", {"chars": len(self.ctx.plan)})
         self._account(msgs)
-        if self.recorder is not None:
-            from langchain_core.messages import message_to_dict, messages_to_dict
-            try:
-                self.recorder({"step": self.step, "model": self.ctx.active_model,
-                               "planning": planning, "ms": round((time.monotonic() - started) * 1000),
-                               "request": {"system_prompt": request.system_prompt,
-                                           "messages": messages_to_dict(request.messages),
-                                           "tools": [getattr(t, "name", str(t)) for t in (request.tools or [])]},
-                               "response": [message_to_dict(m) for m in msgs]})
-            except Exception as e:  # noqa: BLE001 — recording must never break a review
-                log.warning("could not record model call: %s", e)
+        self._record(request, msgs, planning, started)
         return response
+
+    def _record(self, request, messages, planning, started, error=None):
+        if self.recorder is None:
+            return
+        from langchain_core.messages import message_to_dict, messages_to_dict
+        try:
+            self.recorder({"step": self.step, "model": self.ctx.active_model,
+                           "planning": planning, "ms": round((time.monotonic() - started) * 1000),
+                           "request": {"system_prompt": request.system_prompt,
+                                       "messages": messages_to_dict(request.messages),
+                                       "tools": [getattr(t, "name", str(t)) for t in (request.tools or [])],
+                                       **({"failure": type(error).__name__} if error else {})},
+                           "response": [message_to_dict(m) for m in messages]})
+        except Exception as exc:  # noqa: BLE001 — a recording must not fail the review
+            log.warning("could not record model call: %s", exc)
 
     def _account(self, msgs) -> None:
         u = self.ctx.usage.setdefault(self.ctx.active_model or "model", {"input": 0, "output": 0, "reported_cost": None})
@@ -309,7 +315,7 @@ class HarnessMiddleware(AgentMiddleware):
             if isinstance(cost, (int, float)):
                 u["reported_cost"] = (u["reported_cost"] or 0) + float(cost)
 
-    async def _call_model(self, request, handler):
+    async def _call_model(self, request, handler, planning):
         if self.budget.min_interval and self.last_call_at:
             gap = self.budget.min_interval - (time.monotonic() - self.last_call_at)
             if gap > 0:
@@ -317,6 +323,8 @@ class HarnessMiddleware(AgentMiddleware):
                 await asyncio.sleep(gap)
         attempt = 0
         while True:
+            call_started = time.monotonic()
+            self.model_calls += 1
             try:
                 try:
                     response = await asyncio.wait_for(handler(request), timeout=self.budget.model_timeout)
@@ -328,6 +336,7 @@ class HarnessMiddleware(AgentMiddleware):
             except GraphBubbleUp:
                 raise
             except RepetitionError as exc:
+                self._record(request, [], planning, call_started, exc)
                 await adispatch_custom_event("harness.repetition", {"repeated": exc.line[:160], "times": exc.times,
                                                                     "during_self_review": self.ctx.self_reviewed})
                 if self.ctx.self_reviewed and self.ctx.requirements:
@@ -345,6 +354,7 @@ class HarnessMiddleware(AgentMiddleware):
                     continue
                 raise                                       # next model in the fallback chain
             except Exception as exc:  # noqa: BLE001
+                self._record(request, [], planning, call_started, exc)
                 wait = rate_limit_wait(exc, attempt)
                 if wait is None or attempt >= self.budget.rate_limit_retries:
                     raise
@@ -387,8 +397,10 @@ class HarnessMiddleware(AgentMiddleware):
         return ToolMessage(tool_call_id=call["id"], name=call["name"], status="error", content=content)
 
 
-def _contract_message(sections: list[Section]) -> str:
+def _contract_message(sections: list[Section], independent: bool = False) -> str:
     body = "\n\n".join(f"[{s.anchor}]\n{s.text}" for s in sections)
+    if independent:
+        return f"Read these {len(sections)} contract sections and record their insurance obligations.\n\n{body}"
     return (f"Review this contract ({len(sections)} sections). The customer's policy is loaded; "
             f"use check_requirements to compare.\n\n{body}")
 
@@ -441,14 +453,17 @@ def _seed(ctx: ToolContext, saved: dict) -> None:
     ctx.resumed_from = len(ctx.requirements)
 
 
-async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[Section], policy: Policy,
+async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[Section], policy: PolicyInput | None,
                           sink, budget: Budget | None = None,
                           fallbacks: list[tuple[BaseChatModel, str]] | None = None, *,
-                          should_cancel=None, recorder=None, progress=None, breaker=None) -> dict:
+                          should_cancel=None, recorder=None, progress=None, breaker=None, system_prompt: str = SYSTEM,
+                          rules_crosscheck: bool = True, correct_basis: bool | None = None) -> dict:
     """should_cancel() -> bool, recorder(call: dict), progress.load()/save(dict), breaker.allow/success/failure:
     all optional; the worker passes Postgres-backed ones."""
     budget = budget or Budget()
-    ctx = ToolContext(sections=sections, policy=policy, self_review=budget.self_review)
+    if correct_basis is None:
+        correct_basis = os.environ.get("REVIEW_LEGACY") != "on"
+    ctx = ToolContext(sections=sections, policy=policy, self_review=budget.self_review, correct_basis=correct_basis)
     fallback_mw = FallbackMiddleware(fallbacks or [], model_name, ctx=ctx, breaker=breaker)
     saved = progress.load() if progress is not None else None
     if saved and saved.get("requirements"):
@@ -462,10 +477,11 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
         except Exception:  # noqa: BLE001 — a model that can't take callbacks just runs unguarded
             log.debug("could not attach repetition guard to %s", type(m).__name__)
     ctx.sections_read.update(s.anchor for s in sections)       # the agent gets every section up front
+    harness = HarnessMiddleware(budget, ctx, should_cancel=should_cancel, recorder=recorder, progress=progress)
     graph = create_agent(
-        model, build_tools(ctx), system_prompt=SYSTEM, checkpointer=InMemorySaver(), name="review_agent",
+        model, build_tools(ctx), system_prompt=system_prompt, checkpointer=InMemorySaver(), name="review_agent",
         middleware=[fallback_mw,                       # outermost: switches model when one is exhausted
-                    HarnessMiddleware(budget, ctx, should_cancel=should_cancel, recorder=recorder, progress=progress),
+                    harness,
                     ContextEditingMiddleware(edits=[ClearToolUsesEdit(
                         trigger=budget.context_trigger, keep=budget.context_keep,
                         exclude_tools=("list_recorded",), placeholder="[cleared: call list_recorded for the ids]")]),
@@ -476,11 +492,11 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
                            config={"recursion_limit": budget.max_steps * 4 + 20})
     run_input = RunAgentInput(thread_id=str(uuid.uuid4()), run_id=str(uuid.uuid4()), state={}, tools=[],
                               context=[], forwarded_props={},
-                              messages=[UserMessage(id="contract", role="user", content=_contract_message(sections) + (
+                              messages=[UserMessage(id="contract", role="user", content=_contract_message(sections, independent=policy is None) + (
                                   "\n\nRESUMING after a crash. Already recorded (ids kept; do NOT record them again): "
                                   + _recorded_list(ctx) + ". Record anything still missing, then call finish."
                                   if ctx.resumed_from else ""))])
-    stats: dict[str, Any] = {"steps": 0, "tool_calls": 0, "tokens": 0, "error": None}
+    stats: dict[str, Any] = {"steps": 0, "tool_calls": 0, "tokens": 0, "error": None, "repetition_stops": 0, "fallbacks": 0}
     started = time.monotonic()
 
     async def consume():
@@ -493,6 +509,9 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
                 for u in (getattr(ev, "usage", None) or []):
                     u = u if isinstance(u, dict) else u.model_dump(by_alias=True)
                     stats["tokens"] += int(u.get("inputTokens") or 0) + int(u.get("outputTokens") or 0)
+            elif ev.type == EventType.CUSTOM:
+                stats["repetition_stops"] += int(ev.name == "harness.repetition")
+                stats["fallbacks"] += int(ev.name == "harness.model_fallback")
             elif ev.type == EventType.RUN_ERROR:
                 stats["error"] = ev.message
             sink.forward(ev)
@@ -512,19 +531,23 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
             else f"step budget ({budget.max_steps})" if stats["steps"] >= budget.max_steps
             else "error: " + stats["error"] if stats["error"] else "ended without finish")
 
-    missed = cross_check(sections, ctx.requirements, ctx.flags)
-    sink.custom("harness.cross_check", {
-        "agent_found": len(ctx.requirements), "missed_by_agent": len(missed),
-        "missed": [f"{m.line} {m.kind} {m.value}" for m in missed]})
+    missed = cross_check(sections, ctx.requirements, ctx.flags) if rules_crosscheck else []
+    if rules_crosscheck:
+        sink.custom("harness.cross_check", {
+            "agent_found": len(ctx.requirements), "missed_by_agent": len(missed),
+            "missed": [f"{m.line} {m.kind} {m.value}" for m in missed]})
+    for correction in ctx.basis_corrections:
+        sink.custom("harness.basis_corrected", correction)
 
     stats["tokens"] = max(stats["tokens"], ctx.tokens)     # the run's usage event is lost when it ends on an error
     cost, cost_by_model = review_cost(ctx.usage)
     summary = {"agent": AGENT_VERSION, "model": model_name, "models_used": fallback_mw.used or [model_name],
-               "stop_reason": stop, **{k: stats[k] for k in ("steps", "tool_calls", "tokens")},
+               "stop_reason": stop, **{k: stats[k] for k in ("steps", "tool_calls", "tokens", "repetition_stops", "fallbacks")},
                "requirements": len(ctx.requirements), "rejected": len(ctx.rejected), "cross_check_added": len(missed),
+               "model_calls": harness.model_calls,
                "flags": ctx.flags, "notes": ctx.final_notes, "seconds": round(time.monotonic() - started, 1),
                "report": ctx.final_report, "plan": ctx.plan[:4000], "cost_usd": cost, "cost_by_model": cost_by_model,
-               "usage": ctx.usage, "resumed_from": ctx.resumed_from}
+               "usage": ctx.usage, "resumed_from": ctx.resumed_from, "unfixed_rejections": len(open_rejections(ctx))}
     sink.custom("agent.summary", summary)
     return {"requirements": ctx.requirements + missed, "stats": summary}
 

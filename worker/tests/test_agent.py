@@ -45,7 +45,9 @@ def test_full_review_streams_standard_agui_events():
             "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "REASONING_MESSAGE_CONTENT", "CUSTOM"} <= types
     assert not types & {"RUN_STARTED", "RUN_FINISHED", "MESSAGES_SNAPSHOT"}   # inner run is folded into the review run
     steps = [e["stepName"] for e in events if e["type"] == "STEP_STARTED"]
-    assert steps[:2] == ["parse", "extract"] and "agent.model" in steps and steps[-1] == "report"
+    assert steps[0] == "parse" and {"extract", "evaluator", "agent.model"} <= set(steps)
+    assert steps.index("extract") < steps.index("compare") and steps.index("evaluator") < steps.index("compare")
+    assert steps[-2:] == ["report", "judge"]
 
 
 def test_every_tool_call_streams_parseable_args():
@@ -152,7 +154,7 @@ def test_cross_check_adds_what_the_agent_missed():
     assert cc["agent_found"] == 1 and cc["missed_by_agent"] == 10
     review = run_review(CONTRACT, POLICY, agent_model_factory=lambda: (ScriptedChatModel(script=script), "s"))
     humans = [f for f in review["findings"] if f.status == "needs_human"]
-    assert len(humans) == 10 and all("Missed by the agent" in f.reason for f in humans)
+    assert len(humans) == 10 and all(f.rule == "R1.shadow" and "rules only" in f.reason for f in humans)
 
 
 def test_loop_detection_blocks_third_identical_call():

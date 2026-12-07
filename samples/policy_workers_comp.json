@@ -1,0 +1,21 @@
+{
+  "policy_number": "WC-SAMPLE-2026",
+  "carrier": {
+    "name": "Example Workers Compensation Mutual",
+    "am_best_rating": "A- VIII",
+    "admitted": true,
+    "admitted_states": [
+      "NY"
+    ],
+    "risk_retention_group": false
+  },
+  "notice_of_cancellation_days": 30,
+  "coverages": [
+    {
+      "line": "workers_comp",
+      "statutory": true,
+      "form": "WC-01",
+      "endorsements": []
+    }
+  ]
+}

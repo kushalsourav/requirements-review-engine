@@ -59,3 +59,22 @@ def review_cost(usage: dict[str, dict]) -> tuple[float | None, dict]:
         per[model] = None if c is None else round(c, 6)
         total += c or 0
     return (None if unknown else round(total, 6)), per
+
+
+def observe_call(calls: list[dict], stage: str, model: str, message) -> None:
+    usage = getattr(message, "usage_metadata", None) or {}
+    meta = getattr(message, "response_metadata", None) or {}
+    cost = meta.get("cost")
+    if cost is None:
+        cost = (meta.get("token_usage") or meta.get("usage") or {}).get("cost")
+    tokens = usage.get("total_tokens")
+    price = price_per_token(model) if message is not None and cost is None else None
+    if price == (0, 0):
+        cost = 0
+    elif price and "input_tokens" in usage and "output_tokens" in usage:
+        cost = price[0] * usage["input_tokens"] + price[1] * usage["output_tokens"]
+    calls.append({"stage": stage, "model": model, "tokens": tokens, "cost_usd": cost})
+
+
+def total_if_known(values: list):
+    return sum(values) if all(v is not None for v in values) else None

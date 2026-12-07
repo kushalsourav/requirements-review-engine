@@ -1,0 +1,6 @@
+.git
+.env
+evals/gold/auto/*
+worker/**/__pycache__
+worker/.pytest_cache
+api/node_modules

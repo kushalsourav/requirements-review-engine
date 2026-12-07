@@ -62,4 +62,5 @@ def test_llm_outage_falls_back_to_rules():
 def test_events_cover_every_stage():
     events = []
     run_review(CONTRACT, POLICY, emit=lambda stage, **kw: events.append(stage))
-    assert events == ["parse", "extract", "ground", "compare", "audit", "gate", "review", "summarize", "report"]
+    assert events[0] == "parse" and set(events[1:3]) == {"extract", "evaluator"}
+    assert events[3:] == ["ground", "compare", "crosscheck", "audit", "gate", "review", "summarize", "report", "judge"]

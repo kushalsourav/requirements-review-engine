@@ -73,7 +73,9 @@ def template(findings: list[dict], summary: dict) -> dict:
 def _model(cfg: dict, session: str | None):
     if cfg.get("report_model_factory"):
         return cfg["report_model_factory"]()
-    provider = os.environ.get("LLM_PROVIDER", "").lower()
+    from .llm import configured_provider
+
+    provider = configured_provider()
     if not provider or provider == "scripted":
         return None
     from .agent.models import get_chat_model

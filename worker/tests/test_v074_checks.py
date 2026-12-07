@@ -58,7 +58,8 @@ def test_lease_run_survives_the_loop_and_gets_4_4_1():
               _msg(4, "Done.", [("finish", {"notes": "draft"})]), _msg(5, "Done.", [("finish", {"notes": "9 recorded"})])]
     events = []
     out = run_review(LEASE, ADMITTED, emit=AguiSink(events.append), fallback_factory=lambda: [],
-                     agent_model_factory=lambda: (ScriptedChatModel(script=script), "nemotron-replay"))
+                     agent_model_factory=lambda: (ScriptedChatModel(script=script), "nemotron-replay"),
+                     hooks={"legacy_review": True})
     assert any(e.get("name") == "harness.repetition_retry" for e in events)
     assert out["extractor"] == "agent · nemotron-replay" and len(out["requirements"]) == 9
     assert _counts(out) == (4, 4, 1)          # WC "as required by statute" is the one for a person

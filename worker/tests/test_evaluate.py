@@ -1,7 +1,11 @@
 from langchain_core.messages import AIMessage
 
 from reviewer.agent.models import ScriptedChatModel
-from reviewer.evaluate import GOLD, RULES, SAMPLES, load_cases, run_case
+import json
+from pathlib import Path
+from reviewer.eval import _predictions
+from reviewer.eval_metrics import score
+from reviewer.pipeline import run_review
 from reviewer.report import parse, template, write_report
 
 
@@ -18,12 +22,13 @@ def test_report_parses_fences_and_uses_template_for_blank_email(monkeypatch):
 
 
 def test_gold_evaluation_scores_missed_requirements_and_review_routing():
-    version, cases = load_cases(GOLD, SAMPLES)
-    assert version.startswith("gold-v1:") and len(cases) == 11
-    case = cases["dpa-admitted"]
-    metrics, details = run_case(case, RULES)
-    assert metrics["matched"] == metrics["verdict_correct"] == 8
-    assert metrics["gold"] == 9 and metrics["human_expected"] == 1 and metrics["human_routed"] == 0
-    assert details["missing"] == ["tail"]
-    assert metrics["steps"] == metrics["tokens"] == metrics["cost_usd"] == 0
-    assert details["signature"] == run_case(case, RULES)[1]["signature"]
+    root = Path(__file__).resolve().parents[2]
+    assert len(list((root / "evals" / "gold").glob("*.json"))) >= 11
+    case = json.loads((root / "evals" / "gold" / "dpa_admitted.json").read_text())
+    policy = json.loads((root / "samples" / case["policy"]).read_text())
+    result = run_review((root / "samples" / case["contract"]).read_text(), policy)
+    predicted = _predictions(result["requirements"], result["findings"])
+    metrics, details = score(case["expected"], predicted)
+    assert metrics["counts"]["matched"] == metrics["counts"]["correct"] == 8
+    assert metrics["counts"]["gold"] == 9 and metrics["confusion"]["needs_human"]["missing"] == 1
+    assert [row["gold"]["id"] for row in details["items"] if row["predicted"] is None] == ["tail"]

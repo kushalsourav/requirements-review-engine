@@ -23,7 +23,7 @@ export const PolicySchema = z.object({
   policy_number: z.string().min(1),
   carrier: z.object({
     name: z.string().min(1),
-    am_best_rating: z.string().nullable(), // null = unrated (e.g. a risk retention group); "A-" or "A- VIII"
+    am_best_rating: z.string().nullable().default(null), // null = unrated (e.g. a risk retention group); "A-" or "A- VIII"
     am_best_size: z.string().regex(/^[IVX]{1,4}$/).optional(), // financial size class, e.g. "VIII"
     admitted: z.boolean(),
     admitted_states: z.array(z.string().length(2)).optional(), // ["NY", "NJ"]
@@ -35,6 +35,8 @@ export const PolicySchema = z.object({
       z.object({
         line: z.enum(LINES),
         per_occurrence: z.number().nonnegative().optional(),
+        per_claim: z.number().nonnegative().optional(),
+        statutory: z.boolean().optional(),
         aggregate: z.number().nonnegative().optional(),
         form: z.string().optional(),
         endorsements: z.array(z.enum(ENDORSEMENTS)).default([]),
@@ -45,7 +47,7 @@ export const PolicySchema = z.object({
 
 export const CreateReviewSchema = z.object({
   contract_text: z.string().min(20).max(200_000),
-  policy: PolicySchema,
+  policy: z.union([PolicySchema, z.array(PolicySchema).min(1).max(30)]),
   customer_ref: z.string().optional(),
 });
 
@@ -63,6 +65,7 @@ export const ResumeSchema = z.object({
       z.object({
         index: z.number().int().nonnegative(),
         decision: z.enum(["met", "not_met", "needs_human", "not_a_requirement"]),
+        reading: z.enum(["main", "evaluator", "rules"]).optional(),
         note: z.string().max(2000).optional(),
       }),
     )

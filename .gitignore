@@ -3,3 +3,7 @@
 .pytest_cache/
 __pycache__/
 node_modules/
+
+# Reviewer examples may contain private contracts.
+evals/gold/auto/*
+!evals/gold/auto/.gitkeep

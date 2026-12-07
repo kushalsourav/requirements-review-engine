@@ -2,6 +2,14 @@
 
 Versions follow semver. The running version is in `VERSION`, returned by `GET /health`, shown in the UI header and stamped on every AG-UI `RUN_FINISHED` result.
 
+## 0.9.0 — 2026-12-07
+
+- Run an independent evaluator in parallel, stream the two readers separately, and compare their grounded requirements with the rules extractor. Route mismatches to the reviewer and preserve one finding per obligation.
+- Show matching evidence, shadow verdicts, report faithfulness and clarity, and run health on the Review screen. Keep the full benchmark behind a drawer.
+- Capture reviewer adjudications as promotable gold labels. Score evaluator recall, precision, and conflict precision in the benchmark.
+- Normalize the limit basis using the quote and support multiple policies, including a separate statutory workers' compensation sample.
+- Consolidate benchmark runners, routes, and gold files. Migration 0009 imports earlier trials into the current tables before dropping legacy storage, and labels model call roles for replay.
+
 ## 0.8.0 — 2026-12-07
 
 - Added one-file-per-case gold labels, a queued evaluation runner, and recorded review links for each trial.

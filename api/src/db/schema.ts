@@ -16,6 +16,7 @@ export const reviews = pgTable("reviews", {
   extractor: text("extractor"),
   pendingReview: jsonb("pending_review"),
   report: jsonb("report"),
+  liveEval: jsonb("live_eval"),
   cancelRequested: boolean("cancel_requested").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -44,6 +45,7 @@ export const requirements = pgTable("requirements", {
   sourceText: text("source_text").notNull(),
   sourceAnchor: text("source_anchor").notNull(),
   confidence: real("confidence").notNull(),
+  findingIndex: integer("finding_index"),
 });
 
 export const policyTerms = pgTable("policy_terms", {

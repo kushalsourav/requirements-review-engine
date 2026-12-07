@@ -185,6 +185,9 @@
   .ev-kpis { display: flex; flex-wrap: wrap; gap: 4px 10px; font: 11px var(--mono); margin-top: 4px; }
   .ev-critical { color: var(--bad); }
   .ev-hero { background: var(--bad-soft); color: var(--bad); border: 1px solid #ef9b96; border-radius: 6px; padding: 10px; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ev-hero.calm { background: var(--ok-soft); color: var(--ok); border-color: #b4dfd1; }
+  #evaluation .ev-hero.calm button { color: var(--ok); border-color: #b4dfd1; }
+  #evaluation .ev-tile.critical.calm { background: var(--ok-soft); border-color: #b4dfd1; color: var(--ok); }
   #evaluation .ev-hero button { color: var(--bad); border-color: #ef9b96; background: #fff; }
   .ev-hero strong { font: 700 19px var(--mono); }
   .ev-hero span { font: 11px var(--mono); }
@@ -242,6 +245,43 @@
   @media (max-width: 1120px) { #eval-grid { grid-template-columns: minmax(180px, .65fr) minmax(370px, 1.5fr); } #ev-detail-panel { grid-column: 2; } }
   @media (max-width: 420px) { .eval-mode .top { padding: 0 8px; gap: 5px; } .eval-mode .top h1 { font-size: 11px; } }
   @media (max-width: 640px) { #eval-grid { display: block; } #eval-grid .blk { margin-bottom: 12px; } #evaluation { padding: 10px; } .top .tag { display: none; } .top .right { gap: 5px; } }
+  #evaluator .hd { gap: 4px; }
+  #evaluator .hd small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #evaluator-state { overflow-wrap: anywhere; }
+  #cell-crosscheck .n { font-size: 9px; }
+  #cell-crosscheck .d { font-size: 9.5px; line-height: 1.15; }
+  #llm .hd { white-space: nowrap; }
+  #llm .hd small { display: none; }
+  #thinkbd.on { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: start; }
+  .thinking-lane { min-width: 0; overflow-wrap: anywhere; }
+  .thinking-lane > summary { position: sticky; top: 0; z-index: 1; background: var(--plate); cursor: pointer;
+    font: 600 10px var(--mono); text-transform: uppercase; margin-bottom: 5px; padding: 4px; }
+  .thinking-lane .step, .thinking-lane .call { min-width: 0; overflow-wrap: anywhere; }
+  .thinking-lane .step .sh { flex-wrap: wrap; }
+  .thinking-lane .th { white-space: pre-wrap; }
+  #evaluator-lane { border-left: 1px solid var(--line); padding-left: 5px; }
+  #live-score { margin: 6px 8px 0; border: 1px solid var(--line); border-radius: 5px; padding: 5px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 6px; font: 10px/1.4 var(--mono); }
+  #live-score .wide { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  #live-score .ok { color: var(--ok); } #live-score .warn { color: var(--warn); }
+  #live-score details summary { cursor: pointer; }
+  .read-dots { display: inline-flex; gap: 4px; vertical-align: middle; }
+  .read-dots i { width: 7px; height: 7px; display: block; border-radius: 50%; background: var(--faint); }
+  .read-dots .agree { background: var(--ok); }
+  .read-dots .missing { background: var(--warn); }
+  .read-dots .conflict { background: var(--bad); }
+  .readings { margin: 5px 0; font: 10.5px var(--mono); }
+  .readings > summary { cursor: pointer; color: var(--accent); }
+  .reading-grid { margin-top: 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+  .reading-grid > div { background: var(--plate); border: 1px solid var(--line); border-radius: 4px; padding: 4px; overflow-wrap: anywhere; }
+  .reading-grid q, .reading-grid b { display: block; }
+  .cross-disputed { border-left: 2px solid var(--warn) !important; }
+  #benchmark-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; height: 100%; max-height: 100%; width: min(430px, 96vw);
+    border: 1px solid var(--line); background: white; padding: 16px; color: var(--ink); }
+  #benchmark-drawer::backdrop { background: #17181b55; }
+  #benchmark-drawer .bench-row { padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 3px; }
+  #benchmark-drawer a { color: var(--accent); }
+  .plumbing-label { font: 650 11px var(--mono); color: var(--muted); background: var(--plate); padding: 6px; border-radius: 5px; }
 </style>
 </head>
 <body>
@@ -249,7 +289,7 @@
 <div class="top">
   <h1>REQUIREMENTS REVIEW ENGINE</h1>
   <span class="tag">contract requirements → checked against a policy · the LLM reads, code decides</span>
-  <div class="right"><nav class="mode" aria-label="Workspace"><a id="mode-review" href="/">Review</a><a id="mode-eval" href="/evaluations">Evaluation</a></nav><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
+  <div class="right"><nav class="mode" aria-label="Workspace"><a id="mode-review" href="/">Review</a><a id="mode-eval" href="/evaluations">Benchmark</a></nav><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
 </div>
 
 <div id="viewport">
@@ -263,7 +303,7 @@
       <label for="contractSel">Client contract</label>
       <select id="contractSel"></select>
       <textarea id="contract" spellcheck="false"></textarea>
-      <label for="policySel">Policy · from policy system</label>
+      <label for="policySel">Policy or list of policies</label>
       <select id="policySel"></select>
       <textarea id="policy" spellcheck="false"></textarea>
       <button class="run" id="run">▶ Run review</button>
@@ -275,13 +315,18 @@
     <div class="hd">Job queue <small>postgres</small></div>
     <div class="bd"><div class="kv">claim <b>FOR UPDATE SKIP LOCKED</b></div><div class="kv">retry <b>10s · 20s · 40s</b></div><div class="kv">then <b>dead-letter</b></div><div class="kv" id="q-state" style="margin-top:6px">state <b>idle</b></div></div>
   </div>
-  <div class="blk" id="api" style="left:600px;top:30px;width:240px;height:140px">
+  <div class="blk" id="api" style="left:600px;top:30px;width:207px;height:140px">
     <div class="hd">API gateway <small>Bun · Hono · Drizzle</small></div>
     <div class="bd"><div class="kv">validate <b>zod schema</b></div><div class="kv">dedupe <b>Idempotency-Key</b></div><div class="kv">write <b>review + job, 1 txn</b></div><div class="kv" id="api-state" style="margin-top:6px">last <b>—</b></div></div>
   </div>
-  <div class="blk" id="llm" style="left:880px;top:30px;width:200px;height:140px">
+  <div class="blk" id="llm" style="left:824px;top:30px;width:126px;height:140px">
     <div class="hd">LLM provider <small>external</small></div>
-    <div class="bd"><div class="kv">openrouter · gemini · anthropic · openai · bedrock</div><div class="kv">streams <b>text · reasoning · tool calls</b></div><div class="kv" id="llm-state" style="margin-top:6px">state <b>idle</b></div></div>
+    <div class="bd"><div class="kv">Contract extraction</div><div class="kv">Live model trace</div><div class="kv" id="llm-state" style="margin-top:6px">state <b>idle</b></div></div>
+  </div>
+
+  <div class="blk" id="evaluator" style="left:965px;top:30px;width:137px;height:140px">
+    <div class="hd">Evaluator <small id="evaluator-model">independent</small></div>
+    <div class="bd"><div class="kv">Reads contract only</div><div class="kv" id="evaluator-state">state <b>idle</b></div></div>
   </div>
 
   <!-- CORE -->
@@ -303,21 +348,27 @@
   </div>
   <div class="blk" id="fb" style="left:880px;top:730px;width:200px;height:140px">
     <div class="hd">Feedback → eval <small>human loop</small></div>
-    <div class="bd"><div class="kv">corrections are stored per finding and become eval cases</div><div class="kv" id="fb-state" style="margin-top:6px">saved <b>0</b></div></div>
+    <div class="bd"><div class="kv">Promote adjudicated disagreements from Findings</div><div class="kv" id="fb-state" style="margin-top:6px">saved <b>0</b></div></div>
   </div>
 
   <!-- OUTPUT PORT (right) -->
   <div class="blk" id="out" style="left:1120px;top:30px;width:300px;height:840px">
     <div class="hd">Output port <small>GET /reviews/:id</small></div>
     <div class="tabs"><button id="tab-think" class="on">Thinking <i id="think-n"></i></button><button id="tab-find">Findings <i id="find-n"></i></button></div>
+    <div id="live-score" aria-live="polite" hidden></div>
     <div class="bd">
-      <div class="pane on" id="thinkbd"><div class="empty">the agent's thinking appears here, step by step</div></div>
+      <div class="pane on" id="thinkbd"></div>
       <div class="pane" id="outbd"><div class="empty">findings appear here</div></div>
     </div>
   </div>
 </div>
 </div>
 
+<dialog id="benchmark-drawer" aria-labelledby="benchmark-heading">
+  <div class="ev-toolbar"><strong id="benchmark-heading">Gold benchmark</strong><button class="lnk" id="close-benchmark">Close</button></div>
+  <p><a href="/evaluations">Open benchmark tables and comparisons</a></p>
+  <div id="benchmark-list" aria-live="polite"></div>
+</dialog>
 <aside id="drawer">
   <div class="dh">Full event log <span id="dmeta"></span><button class="lnk" id="closelog">close ✕</button></div>
   <div class="db" id="dbody"><div class="empty">run a review to see its events</div></div>
@@ -345,9 +396,10 @@ const CELLS = [
   { id: "parse",     name: "Parse",     tech: "sections + anchors",    x: 655, y: 262, w: 130, h: 88 },
   { id: "extract",   name: "Agent",     tech: "LangGraph tool loop",   x: 810, y: 262, w: 130, h: 88 },
   { id: "ground",    name: "Ground",    tech: "quotes must exist · checked per tool call", x: 810, y: 385, w: 130, h: 135 },
-  { id: "compare",   name: "Compare",   tech: "code · no LLM",         x: 810, y: 560, w: 130, h: 92, decide: true },
-  { id: "gate",      name: "Gate",      tech: "unsure → human",        x: 655, y: 560, w: 130, h: 92, decide: true },
-  { id: "summarize", name: "Summarize", tech: "review status",         x: 500, y: 560, w: 130, h: 92 },
+  { id: "compare",   name: "Compare",   tech: "policy rules",          x: 840, y: 560, w: 100, h: 92, decide: true },
+  { id: "crosscheck",name: "Cross-check",tech: "three readers",         x: 726, y: 560, w: 105, h: 92, decide: true },
+  { id: "gate",      name: "Gate",      tech: "unsure → human",        x: 613, y: 560, w: 104, h: 92, decide: true },
+  { id: "summarize", name: "Summarize", tech: "review status",         x: 500, y: 560, w: 104, h: 92 },
   { id: "persist",   name: "Persist",   tech: "1 txn + versions",      x: 500, y: 385, w: 130, h: 135 },
 ];
 (function buildCore() {
@@ -386,7 +438,8 @@ const PIPES = {
   in_api:     [[320, 60], [338, 60], [338, 14], [720, 14], [720, 30]],
   api_queue:  [[600, 100], [560, 100]],
   queue_core: [[460, 170], [460, 212], [565, 212], [565, 262]],
-  llm_core:   [[980, 170], [980, 212], [875, 212], [875, 262]],
+  llm_core:   [[884, 170], [884, 212], [875, 212], [875, 262]],
+  evaluator_core: [[1030, 170], [1030, 188], [1006, 188], [1006, 664], [778, 664], [778, 652]],
   core_out:   [[960, 452], [1120, 452]],
   core_log:   [[720, 670], [720, 730]],
   core_db:    [[480, 452], [460, 452], [460, 730]],
@@ -396,10 +449,11 @@ const PIPES = {
   r_claim_parse:   [[630, 306], [655, 306]],
   r_parse_extract: [[785, 306], [810, 306]],
   r_extract_ground:[[875, 350], [875, 385]],
-  r_ground_compare:[[875, 520], [875, 560]],
-  r_compare_gate:  [[810, 606], [785, 606]],
-  r_gate_sum:      [[655, 606], [630, 606]],
-  r_sum_persist:   [[565, 560], [565, 520]],
+  r_ground_compare:[[875, 520], [875, 542], [892, 542], [892, 560]],
+  r_compare_cross: [[840, 606], [831, 606]],
+  r_compare_gate:  [[726, 606], [717, 606]],
+  r_gate_sum:      [[613, 606], [604, 606]],
+  r_sum_persist:   [[553, 560], [553, 520]],
 };
 // decorative traces from the die edge (chip package feel)
 const TRACES = [
@@ -415,6 +469,9 @@ style.textContent = `
   .pipe-o{fill:none;stroke:var(--pipe-out);stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
   .pipe-i{fill:none;stroke:var(--pipe-in);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;transition:stroke .3s}
   .pipe-i.lit{stroke:#c7d3ff}
+  .pipe-i.reading{stroke:var(--accent);stroke-dasharray:7 10;animation:reading 1s linear infinite}
+  @keyframes reading {to{stroke-dashoffset:-34}}
+  @media (prefers-reduced-motion: reduce){.pipe-i.reading{animation:none}}
   .pkt{fill:var(--accent)} .pkt-g{fill:var(--accent);opacity:.18}
   .pkt.warn{fill:var(--warn)} .pkt.err{fill:var(--bad)}`;
 svg.appendChild(style);
@@ -492,6 +549,11 @@ function stageText(stage, d = {}) {
       return d.llm_error ? `LLM ${d.llm_error.status ?? "error"} → rules · ${d.requirements} found` : `${d.requirements} found · ${d.extractor}`;
     case "ground": return d.reason ? "skipped (rules)" : d.note ? `${d.checked} quotes · ${d.ungrounded} rejected → fixed` : `${d.checked} quotes · ${d.ungrounded} not found`;
     case "compare": return `${d.met} met · ${d.not_met} not met`;
+    case "crosscheck": {
+      const c = d.counts || {};
+      const total = [c.agree, c.miss, c.extra, c.conflict].reduce((a, n) => a + (n || 0), 0);
+      return `agree ${c.agree || 0}/${total} · ${c.miss || 0} miss · ${c.extra || 0} extra · ${c.conflict || 0} conflict`;
+    }
     case "gate":
       if (!d._review) return `${d.sent_to_human} → human (<${d.threshold})`;
       if (d.round === 2) {
@@ -505,7 +567,7 @@ function stageText(stage, d = {}) {
     default: return "";
   }
 }
-const RING_IN = { parse: "r_claim_parse", extract: "r_parse_extract", ground: "r_extract_ground", compare: "r_ground_compare", gate: "r_compare_gate", summarize: "r_gate_sum", persist: "r_sum_persist" };
+const RING_IN = { parse: "r_claim_parse", extract: "r_parse_extract", ground: "r_extract_ground", compare: "r_ground_compare", crosscheck: "r_compare_cross", gate: "r_compare_gate", summarize: "r_gate_sum", persist: "r_sum_persist" };
 
 /* ---------- thinking pane: built directly from AG-UI message / reasoning / tool-call events ---------- */
 const T = { card: null, step: 0, texts: {}, reasons: {}, calls: {} };
@@ -514,7 +576,7 @@ function showTab(which) {
   $("#thinkbd").classList.toggle("on", which === "think"); $("#outbd").classList.toggle("on", which === "find");
   $("#outbd").parentElement.scrollTop = which === "find" ? 0 : $("#outbd").parentElement.scrollHeight;
 }
-function thinkAppend(el) { const bd = $("#thinkbd"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); el.scrollIntoView({ block: "nearest" }); }
+function thinkAppend(el) { const bd = $("#thinkmain"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); el.scrollIntoView({ block: "nearest" }); }
 function newCard() {
   T.step++; const el = document.createElement("div"); el.className = "step";
   el.innerHTML = `<div class="sh"><span>step ${T.step}</span><span class="meta">waiting for model…</span></div><div class="body"></div>`;
@@ -544,6 +606,130 @@ function itemStr(it) {
 const argStr = (a) => Object.entries(a || {}).filter(([, v]) => v !== null && v !== undefined && v !== "")
   .map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(v.length > 70 ? v.slice(0, 70) + "…" : v) : JSON.stringify(v)}`).join(", ");
 
+function resetThinking() {
+  $("#thinkbd").innerHTML = `<details class="thinking-lane" open><summary>Agent</summary>
+     <div id="thinkmain"><div class="empty">Waiting for agent…</div></div></details>
+     <details class="thinking-lane" open><summary>Evaluator</summary>
+     <div id="evaluator-lane"><div class="empty">Waiting for evaluator…</div></div></details>`;
+  evaluatorLane = { card: null, step: 0, parts: {}, calls: {} };
+}
+let evaluatorLane;
+let liveState = null;
+const readerNames = { main: "Agent", evaluator: "Evaluator", rules: "Rules" };
+function evaluationPipe(active) {
+  pathEls.evaluator_core.classList.toggle("reading", active);
+  $("#evaluator").classList.toggle("hot", active);
+}
+function evaluatorLabel(model, reason) {
+  if (model) {
+    $("#evaluator-model").textContent = model.replace(/^(openrouter|gemini|openai|anthropic):/, "");
+    $("#evaluator-model").title = model;
+  }
+  if (reason) kv("evaluator-state", "state", reason);
+}
+function handleEvaluator(ev, id) {
+  logEvent(ev, id);
+  const pane = $("#evaluator-lane");
+  if (!pane) return;
+  const E = evaluatorLane;
+  function card() {
+    if (E.card) return E.card;
+    pane.querySelector(".empty")?.remove();
+    const node = document.createElement("div");
+    node.className = "step";
+    node.innerHTML = `<div class="sh"><span>step ${++E.step}</span></div><div class="body"></div>`;
+    pane.appendChild(node);
+    E.card = $(".body", node);
+    return E.card;
+  }
+  function part(key, cls) {
+    if (!E.parts[key]) {
+      const el = document.createElement("div");
+      el.className = cls;
+      E.parts[key] = card().appendChild(el);
+    }
+    return E.parts[key];
+  }
+  if (ev.type === "STEP_STARTED" && ev.stepName === "agent.model") {
+    E.card = null; card();
+  } else if (ev.type === "TEXT_MESSAGE_CONTENT") {
+    part(ev.messageId, "th").textContent += ev.delta || "";
+  } else if (ev.type === "REASONING_MESSAGE_CONTENT") {
+    const key = ev.messageId;
+    if (!E.parts[key]) {
+      const el = document.createElement("details");
+      el.innerHTML = '<summary>Model reasoning</summary><div class="rs"></div>';
+      card().append(el);
+      E.parts[key] = $(".rs", el);
+    }
+    E.parts[key].textContent += ev.delta || "";
+  } else if (ev.type === "TOOL_CALL_START") {
+    const el = document.createElement("div");
+    el.className = "call";
+    el.textContent = ev.toolCallName;
+    E.calls[ev.toolCallId] = card().appendChild(el);
+  } else if (ev.type === "TOOL_CALL_RESULT") {
+    const el = E.calls[ev.toolCallId] || part(ev.toolCallId, "call");
+    el.textContent += `\n${ev.content ?? ""}`;
+  } else if (ev.type === "CUSTOM") {
+    if (ev.name === "evaluator.started") { evaluatorLabel(ev.value?.model, "reading"); evaluationPipe(true); }
+    if (ev.name === "harness.basis_corrected") part(`basis-${id}`, "call").textContent = `Quote basis → ${ev.value?.to}`;
+    if (ev.name === "agent.summary") part(`summary-${id}`, "call").textContent =
+      `${ev.value?.requirements ?? 0} recorded · ${ev.value?.tokens ?? 0} tokens`;
+  }
+}
+function liveScore(live) {
+  liveState = live || null;
+  const el = $("#live-score");
+  el.hidden = !live;
+  if (!live) return;
+  const counts = live.counts || {}, usage = live.usage || {}, health = live.run_health;
+  const faith = live.report_faithfulness;
+  const status = live.status === "available" ? "Independent evaluator" : `Unavailable: ${live.reason || "no independent reading"}`;
+  const moneyText = (n) => n == null ? "unknown" : `$${Number(n).toFixed(5)}`;
+  const number = (n, kind) => `<span class="${n > 0 ? "warn" : "ok"}">${n ?? 0} ${kind}</span>`;
+  el.innerHTML = `<b class="wide">${esc(status)}</b>
+    <b class="${live.agreement_rate === 1 ? "ok" : ""}">${live.agreement_rate == null ? "—" : Math.round(live.agreement_rate * 100) + "%"} agreement</b>
+    ${number(counts.miss, "misses")}${number(counts.extra, "extras")}${number(counts.conflict, "conflicts")}
+    <span class="wide ${faith ? faith.replaced ? "warn" : "ok" : ""}">${faith
+      ? faith.replaced ? `${faith.replaced} unfaithful lines replaced` : "✓ Report facts checked"
+      : "Report check pending"}${faith?.clarity ? ` · clarity ${faith.clarity}/5` : ""}</span>
+    ${faith?.clarity_reason ? `<span class="wide">${esc(faith.clarity_reason)}</span>` : ""}
+    <span class="wide">Agent ${usage.main?.tokens ?? "—"} tok · ${moneyText(usage.main?.cost)}
+      <br>Evaluator ${usage.evaluator?.tokens ?? "—"} tok · ${moneyText(usage.evaluator?.cost)}</span>
+    ${health ? `<details class="wide"><summary>Run health ${health.score}/100</summary>
+      ${Object.entries(health.measurements).map(([key, n]) =>
+        `${key.replaceAll("_", " ")} ${n}${health.penalties[key] ? ` (−${health.penalties[key]})` : ""}`).join(" · ")}</details>` : ""}`;
+}
+function comparisonKey(reading) {
+  if (!reading) return "";
+  const v = { ...reading.value };
+  delete v.description;
+  if (v.basis === "per_claim" || v.basis === "per_occurrence") v.basis = "per-event";
+  return JSON.stringify([reading.kind, reading.line, Object.entries(v).sort(), reading.status]);
+}
+function readingDetails(item, review = false) {
+  if (!item) return "";
+  const entries = Object.entries(readerNames);
+  const base = comparisonKey(item.main || item.evaluator || item.rules);
+  const label = ([key, name]) => {
+    const read = item[key];
+    const status = !read ? key === "rules" && (item.main || item.evaluator)?.kind === "other"
+      || key === "evaluator" && liveState?.status !== "available" ? "abstained" : "missing"
+      : item.state === "CONFLICT" && key === "main" || comparisonKey(read) !== base ? "conflict" : "agree";
+    return [key, name, read, status];
+  };
+  const mapped = entries.map(label);
+  const dots = mapped.map(([, name,, status]) => `<i class="${status}" title="${name} · ${status}"></i>`).join("");
+  const summary = mapped.map(([, name,, status]) => `${name} ${status}`).join(", ");
+  return `<details class="readings" ${review ? "open" : ""}><summary><span class="read-dots" aria-hidden="true">${dots}</span>
+    <span title="${esc(summary)}">Reader evidence</span></summary>
+    <div class="reading-grid">${mapped.map(([, name, read, status]) => `<div><b>${name}</b>
+        ${read ? `<span>${esc(describe({ ...read, required: read.value }))}</span>
+          <q>${esc(read.quote)}</q><span>${esc(read.status.replaceAll("_", " "))} · ${esc(read.rule)}</span>` : esc(status)}</div>`).join("")}</div></details>`;
+}
+resetThinking();
+
 /* ---------- event log (mini) + full log drawer ---------- */
 let allEvents = [];
 const NOISY = new Set(["TOOL_CALL_ARGS", "TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT", "STEP_FINISHED", "TOOL_CALL_END", "TEXT_MESSAGE_END", "REASONING_MESSAGE_END", "REASONING_END"]);
@@ -571,11 +757,19 @@ function renderDrawer() {
 /* ---------- AG-UI event handling ---------- */
 let state = {}, currentId = null, es = null, runOver = false;
 const q = []; let busy = false;
-function enqueue(ev, id) { if (id) lastSeen = Math.max(lastSeen, id); q.push([ev, id]); if (!busy) pump(); }
+function enqueue(ev, id) {
+  if (id) lastSeen = Math.max(lastSeen, id);
+  if (ev.source === "evaluator") { handleEvaluator(ev, id); return; }
+  q.push([ev, id]); if (!busy) pump();
+}
 async function pump() { busy = true; while (q.length) { const [ev, id] = q.shift(); try { await handle(ev, id); } catch (e) { console.error(e, ev); } } busy = false; }
 
 async function handle(ev, id) {
   logEvent(ev, id);
+  if (ev.type === "CUSTOM" && ev.name === "live_eval") { liveScore(ev.value); return; }
+  if (ev.type === "CUSTOM" && ev.name === "harness.basis_corrected") {
+    note("Basis correction", `${ev.value.anchor} · ${ev.value.from ?? "unspecified"} → ${ev.value.to}`); return;
+  }
   flow("core_log", { dur: 250 });
   switch (ev.type) {
     case "RUN_STARTED":
@@ -587,11 +781,20 @@ async function handle(ev, id) {
       for (const op of ev.delta) {
         const m = /^\/pipeline\/(\w+)$/.exec(op.path); if (!m) continue;
         const v = op.value || {}; let stage = m[1];
-        if (v.status === "running") continue;
+        if (v.status === "running" && stage !== "evaluator") continue;
+        if (stage === "evaluator") {
+          evaluationPipe(v.status === "running");
+          evaluatorLabel(v.detail?.model, v.detail?.reason ? `unavailable · ${v.detail.reason}` : v.status === "ok" ? "complete" : "reading");
+          if (v.detail?.reason && $("#evaluator-lane").querySelector(".empty")) {
+            $("#evaluator-lane .empty").textContent = `Unavailable: ${v.detail.reason}`;
+          }
+          continue;
+        }
+        if (stage === "judge") continue;
         if (stage === "review") { if (v.status === "skipped") continue; stage = "gate"; v.detail = { ...v.detail, _review: true }; }
         if (stage === "audit") { const d = v.detail || {}; setCell("compare", v.status === "skipped" ? "ok" : v.status, `${lastCompare} · audit ${d.ok ? `+${d.added}` : d.skipped ? "off" : "failed"}`); continue; }
         if (stage === "verify") { const d = v.detail || {}; setCell("gate", v.status === "skipped" ? "ok" : v.status, d.ok ? `answers checked · ${d.concerns} questioned` : `answers not checked (${d.skipped || "model failed"})`); continue; }
-        if (stage === "report") { setCell("summarize", "ok", `${lastSummary} · report: ${String(v.detail?.source || "").split(" ")[0]}`); continue; }
+        if (stage === "report") { setCell("summarize", "ok", `${lastSummary} · report: ${String(v.detail?.source || "").split(/[ :]/)[0]}`); continue; }
         setCell(stage, v.status, stageText(stage, v.detail), v.ms);
         if (stage === "compare") lastCompare = stageText(stage, v.detail);
         if (stage === "summarize") { lastSummary = stageText(stage, v.detail); $("#hub-st").textContent = String(v.detail?.status || "").replace("_", " "); hubCounts(v.detail || {}); $("#hub-t").textContent = ""; }
@@ -725,7 +928,7 @@ function custom(name, v) {
         : `The rules cross-check found nothing the agent missed (${v.agent_found} requirements).`, v.missed_by_agent ? "harness" : "");
       return;
     case "agent.summary": {
-      kv("llm-state", "state", `done · ${v.steps} steps · ${v.tokens} tok · ${v.stop_reason}`); hot("llm", v.stop_reason === "finished" ? "hot" : "warn");
+      kv("llm-state", "state", `${v.steps} steps · ${v.tokens} tok`); hot("llm", v.stop_reason === "finished" ? "hot" : "warn");
       note("agent finished", v.notes || "(no notes)", "",
         `<div class="call">model: <b>${esc((v.models_used || [v.model]).join(" → "))}</b><br>stop: <b>${esc(v.stop_reason)}</b> · ${v.steps} steps · ${v.tool_calls} tool calls · ${v.tokens} tokens · ${v.requirements} recorded · ${v.rejected} rejected · ${v.cross_check_added} added by cross-check · ${(v.flags || []).length} flagged · ${v.seconds}s · cost ${v.cost_usd == null ? "unknown" : "$" + Number(v.cost_usd).toFixed(4)}${v.resumed_from ? ` · resumed with ${v.resumed_from}` : ""}${(v.report?.open_questions || []).length ? `<br>open questions: ${esc(v.report.open_questions.join("; "))}` : ""}</div>`);
       return;
@@ -771,7 +974,8 @@ function reset() {
   $("#hub-st").textContent = "idle"; $("#hub-c").innerHTML = ""; $("#hub-t").textContent = ""; $("#hub").classList.remove("spin");
   kv("q-state", "state", "idle"); kv("llm-state", "state", "idle");
   $("#outbd").innerHTML = `<div class="empty">waiting for the engine…</div>`;
-  $("#thinkbd").innerHTML = `<div class="empty">waiting for the agent…</div>`;
+  resetThinking(); evaluationPipe(false); liveScore(null);
+  $("#evaluator-model").textContent = "independent"; kv("evaluator-state", "state", "idle");
   $("#think-n").textContent = ""; $("#find-n").textContent = ""; showTab("think");
 }
 
@@ -798,24 +1002,41 @@ function reportCard(rep) {
 }
 function render(r) {
   const s = r.summary || {}, bd = $("#outbd");
+  if (r.live_eval) liveScore(r.live_eval);
   if (r.status === "failed") { bd.innerHTML = `<div class="f"><span class="pill not_met">failed</span><div class="why">${esc(r.error)}</div></div>`; return; }
   if (r.status === "awaiting_human") return renderReview(r);
   hubCounts(s); $("#find-n").textContent = r.findings.length;
   const order = { not_met: 0, needs_human: 1, met: 2, dismissed: 3 };
+  const priority = (f) => f.crosscheck?.state === "CONFLICT" ? 2 : f.crosscheck?.state === "POSSIBLE_EXTRA" ? 1 : 0;
   bd.innerHTML = `
     <div class="tiles"><div class="tile"><b class="c-ok">${s.met ?? 0}</b>met</div><div class="tile"><b class="c-bad">${s.not_met ?? 0}</b>not met</div><div class="tile"><b class="c-warn">${s.needs_human ?? 0}</b>human</div></div>
+    ${r.gold_case ? `<div class="flag"><b>Gold candidate · ${esc(r.gold_case.status)}</b><br>
+      ${r.gold_case.status === "unreviewed" ? '<button class="lnk" id="promote-gold">Promote to gold</button>' : "Available in the benchmark"}</div>` : ""}
     ${reportCard(r.report)}
     <div class="meta">${s.dismissed ? `${s.dismissed} dismissed by the reviewer (not counted) · ` : ""}${esc(r.status)} · ${esc(r.extractor)} · ${esc(r.prompt_version)}${s.tokens ? ` · ${s.tokens} tok` : ""}${"cost_usd" in s ? ` · ${s.cost_usd == null ? "cost unknown" : "$" + Number(s.cost_usd).toFixed(4)}` : ""}${s.note ? " · " + esc(s.note) : ""}</div>
     ${(s.flags || []).map((f) => `<div class="flag"><b>Flagged by agent · ${esc(f.anchor)}${s.reviewed_by_human ? " · seen by reviewer" : ""}</b><br>${esc(f.reason)}</div>`).join("")}
-    ${[...r.findings].sort((a, b) => order[a.status] - order[b.status]).map((f) => `
-      <div class="f ${f.status === "dismissed" ? "dismissed" : ""}">
+    ${[...r.findings].sort((a, b) => priority(b) - priority(a) || order[a.status] - order[b.status]).map((f) => `
+      <div class="f ${f.status === "dismissed" ? "dismissed" : ""} ${priority(f) ? "cross-disputed" : ""}">
         <div class="row"><span class="pill ${f.status}">${f.status.replace("_", " ")}</span><span class="req">${esc(describe(f))}</span>${f.rule ? `<span class="rule" title="decision rule">${esc(f.rule)}</span>` : ""}</div>
-        <div class="why">${esc(f.reason)}</div>
+        <div class="why">${esc(priority(f) ? f.crosscheck.reason : f.reason)}</div>
+        ${readingDetails(f.crosscheck)}
         <div class="more"><b>${esc(f.contract_citation.anchor)}</b> · <q>${esc(f.contract_citation.text)}</q><br>${esc(f.policy_citation ?? "")} · conf ${Number(f.confidence).toFixed(2)}
           <div class="fbk">wrong? → <select data-fid="${f.finding_id}"><option value="">—</option><option value="met">met</option><option value="not_met">not met</option><option value="needs_human">needs human</option></select><span></span></div>
         </div>
       </div>`).join("")}`;
-  $$(".f", bd).forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("select")) el.classList.toggle("open"); }));
+  $$(".f", bd).forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("select,details,button,a")) el.classList.toggle("open"); }));
+  $("#promote-gold", bd)?.addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      const result = await fetch(`/reviews/${r.id}/gold/promote`, { method: "POST" });
+      if (!result.ok) throw Error("Promotion failed");
+      render({ ...r, gold_case: await result.json() });
+    } catch {
+      button.textContent = "Promotion failed · retry";
+      button.disabled = false;
+    }
+  });
   $$(".fbk select", bd).forEach((sel) => sel.addEventListener("change", async () => {
     if (!sel.value) return;
     const res = await fetch(`/reviews/${r.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ finding_id: sel.dataset.fid, corrected_status: sel.value, reviewer: "demo" }) });
@@ -843,6 +1064,10 @@ function renderReview(r) {
           ${it.source && it.source !== "agent" ? `<div class="kv">recorded by the ${esc(it.source)}: check the line and the wording</div>` : ""}
           ${it.concern ? `<div class="flag"><b>Your answer: ${esc(String(it.previous).replace("_", " "))} · the check suggests: ${esc(String(it.suggested).replace("_", " "))}</b><br>${esc(it.concern)}</div>`
                        : `<div class="why">${esc(it.reason)}</div>`}
+          ${readingDetails(it.readings, true)}
+          ${it.readings?.state === "CONFLICT" ? `<label>Use reading <select class="reading-choice"><option value="">Current finding</option>
+            ${Object.entries(readerNames).filter(([key]) => it.readings[key]).map(([key, name]) => `<option value="${key}">${name}</option>`).join("")}
+          </select></label>` : ""}
           <div class="ch">${CHOICES.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>
           <input placeholder="note (optional)">
         </div>`).join("")}
@@ -859,7 +1084,7 @@ function renderReview(r) {
     $("#resume").disabled = Object.keys(ans).length === 0;
   })));
   $("#resume").addEventListener("click", async () => {
-    const answers = $$(".it", bd).filter((el) => ans[el.dataset.i]).map((el) => ({ index: Number(el.dataset.i), decision: ans[el.dataset.i], note: $("input", el).value || undefined }));
+    const answers = $$(".it", bd).filter((el) => ans[el.dataset.i]).map((el) => ({ index: Number(el.dataset.i), decision: ans[el.dataset.i], reading: $(".reading-choice", el)?.value || undefined, note: $("input", el).value || undefined }));
     $("#resume").disabled = true;
     const res = await fetch(`/reviews/${r.id}/resume`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers, reviewer: "demo" }) });
     const body = await res.json();
@@ -884,6 +1109,34 @@ async function run() {
   follow(body.id);
 }
 async function load(file, target) { $(target).value = await (await fetch(`/samples/${file}`)).text(); }
+function isPlumbing(run) {
+  const c = run?.config;
+  return c?.extractor === "agent" && (c.model === "scripted" || c.provider === "scripted");
+}
+const PLUMBING_CHECK = "PLUMBING CHECK (not a model)";
+function evaluatorQuality(quality) {
+  if (!quality?.trials) return "Evaluator quality unavailable";
+  const pct = (n) => n == null ? "—" : `${(n * 100).toFixed(1)}%`;
+  return `Evaluator recall ${pct(quality.recall)} · precision ${pct(quality.precision)} · conflict precision ${pct(quality.conflict_precision)}`;
+}
+async function openBenchmark() {
+  const dialog = $("#benchmark-drawer"), list = $("#benchmark-list");
+  dialog.showModal();
+  list.textContent = "Loading gold runs…";
+  try {
+    const response = await fetch("/evals");
+    if (!response.ok) throw Error("Could not load gold runs");
+    const runs = await response.json();
+    list.innerHTML = runs.slice(0, 20).map((run) => `<div class="bench-row">
+      <a href="/evaluations#${run.id}">${esc(run.label)}</a>
+      <span class="kv">${esc(run.status)} · ${run.totals.completed ?? 0}/${run.totals.trial_count ?? 0} trials</span>
+      ${isPlumbing(run) ? `<span class="plumbing-label">${PLUMBING_CHECK}</span>`
+        : `<span class="kv">${esc(evaluatorQuality(run.totals.evaluator))}</span>`}</div>`).join("")
+      || '<div class="empty">Open the benchmark tables to start a gold run.</div>';
+  } catch (error) {
+    list.textContent = error.message;
+  }
+}
 (async function init() {
   try {
     const h = await (await fetch("/health")).json();
@@ -893,6 +1146,8 @@ async function load(file, target) { $(target).value = await (await fetch(`/sampl
   const isEval = location.pathname === "/evaluations";
   $(isEval ? "#mode-eval" : "#mode-review").setAttribute("aria-current", "page");
   if (isEval) return;
+  $("#mode-eval").addEventListener("click", (event) => { event.preventDefault(); openBenchmark(); });
+  $("#close-benchmark").addEventListener("click", () => $("#benchmark-drawer").close());
   const files = await (await fetch("/samples")).json(), name = (f) => f.replace(/\.(txt|json)$/, "").replaceAll("_", " ");
   $("#contractSel").innerHTML = files.filter((f) => f.endsWith(".txt")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
   $("#policySel").innerHTML = files.filter((f) => f.endsWith(".json")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
@@ -953,6 +1208,8 @@ async function load(file, target) { $(target).value = await (await fetch(`/sampl
       <label>Model <input name="model" type="text" list="ev-models" value="scripted" maxlength="160"></label>
       <datalist id="ev-models"><option value="scripted">Offline</option><option value="openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"></option></datalist>
       <label>Fallbacks <input name="fallbacks" type="text" placeholder="provider:model, provider:model"></label>
+      <label>Independent evaluator <input name="evaluator_model" type="text" placeholder="Default evaluator"></label>
+      <label><input name="evaluator_enabled" type="checkbox" checked> Enable evaluator</label>
       <div class="ev-options">
         <label><input name="plan" type="checkbox" checked> Plan</label><label><input name="self_review" type="checkbox" checked> Self-review</label>
         <label><input name="audit" type="checkbox" checked> Audit</label><label><input name="verify" type="checkbox" checked> Verify</label>
@@ -1031,14 +1288,14 @@ if (location.pathname === "/evaluations") {
           const timeDelta = difference(totals.avg_seconds, previous?.avg_seconds);
           const shown = m.id === "ops" ? `${usd(value)} · ${num(totals.avg_seconds, 2)} s` : m.format(value);
           const formatter = m.format === rate ? (d) => `${num(d * 100, 1)} pp` : m.format;
-          return `<button class="ev-tile ${m.id}" title="${esc(m.note)}" data-metric="${m.id}" data-run="${run.id}">
+          return `<button class="ev-tile ${m.id} ${m.id === "critical" && value === 0 ? "calm" : ""}" title="${esc(m.note)}" data-metric="${m.id}" data-run="${run.id}">
             ${esc(m.label)}<b>${shown}</b>${changeText(delta, m.smaller, formatter)}
             ${m.id === "ops" ? changeText(timeDelta, true, (d) => `${num(d, 2)} s`) : ""}</button>`;
         }).join("")}</div>`;
     }
     function hero(run) {
       const total = run.totals;
-      return `<div class="ev-hero">
+      return `<div class="ev-hero ${total.critical_errors === 0 ? "calm" : ""}">
         <button data-metric="critical" data-run="${run.id}"><strong>${num(total.critical_errors)}</strong> critical errors</button>
         <button data-pair="not_met:met" data-run="${run.id}">${num(total.dangerous_passes)} dangerous passes</button>
         <button data-pair="met:not_met" data-run="${run.id}">${num(total.false_failures)} false failures</button>
@@ -1100,8 +1357,9 @@ if (location.pathname === "/evaluations") {
           <small class="kv">${esc(date(r.created_at))} · ${r.status}</small>
           <span class="chips">${chip(r.config.extractor)}${chip(r.config.extractor === "rules" ? "No model" : r.config.model)}</span>
           <small class="kv">${r.config.cases.length} cases × ${r.config.repeats} · ${r.totals.completed ?? 0}/${r.totals.trial_count ?? 0} done${r.totals.failed ? ` · ${r.totals.failed} failed` : ""}</small>
-          <span class="ev-kpis"><b class="${r.totals.critical_errors > 0 ? "ev-critical" : ""}">${num(r.totals.critical_errors)} critical</b>
-            <span>${rate(r.totals.verdict_accuracy)} accuracy</span></span>
+          ${isPlumbing(r) ? `<span class="plumbing-label">${PLUMBING_CHECK}</span>` : `<span class="ev-kpis">
+            <b class="${r.totals.critical_errors > 0 ? "ev-critical" : ""}">${num(r.totals.critical_errors)} critical</b>
+            <span>${rate(r.totals.verdict_accuracy)} accuracy</span></span>`}
         </button></div>`).join("") : '<div class="empty">No runs yet. Start one with + New run.</div>';
     }
 
@@ -1119,6 +1377,7 @@ if (location.pathname === "/evaluations") {
     ];
     function casesTable(run) {
       const all = run.totals.cases || [], data = all.filter(keepCase);
+      const plumbing = isPlumbing(run);
       const selected = caseColumns.find(([key]) => key === state.sort);
       const order = (a, b) => {
         if (!selected) return Number(a.status === "pass") - Number(b.status === "pass")
@@ -1140,10 +1399,10 @@ if (location.pathname === "/evaluations") {
             const link = (v, cls = "") => `<button class="ev-case-link ${cls}" data-case="${r.id}">${v}</button>`;
             return `<tr><th scope="row">${link(esc(r.id))}<small class="kv">${esc(r.tags.join(", "))}</small></th>
               <td>${link(countOrder.map((s) => r.expected_counts[s]).join(" / "))}</td><td>${link(countRange(r))}</td>
-              <td>${link(rate(r.recall))}</td><td>${link(rate(r.verdict_accuracy))}</td>
-              <td>${link(`${r.critical_errors} · ${r.dangerous_passes} dangerous`, "ev-critical")}</td>
-              <td>${link(rate(r.consistency))}</td><td>${link(`${num(r.calls)} / ${num(r.tokens)} / ${num(r.seconds, 2)} / ${usd(r.cost_usd)}`)}</td>
-              <td>${link(pill(r.status, "ev-state"))}</td></tr>`;
+              <td>${link(plumbing ? "—" : rate(r.recall))}</td><td>${link(plumbing ? "—" : rate(r.verdict_accuracy))}</td>
+              <td>${link(plumbing ? "—" : `${r.critical_errors} · ${r.dangerous_passes} dangerous`, plumbing ? "" : "ev-critical")}</td>
+              <td>${link(plumbing ? "—" : rate(r.consistency))}</td><td>${link(`${num(r.calls)} / ${num(r.tokens)} / ${num(r.seconds, 2)} / ${usd(r.cost_usd)}`)}</td>
+              <td>${link(pill(plumbing && r.status !== "running" ? "recorded" : r.status, "ev-state"))}</td></tr>`;
           }).join("")}</tbody></table></div>` : '<div class="empty">No scored cases match this view.</div>'}`;
     }
 
@@ -1153,7 +1412,7 @@ if (location.pathname === "/evaluations") {
         / Math.max(1, r.counts.gold);
       const rows = ids.map((id) => {
         const a = byId(left, id), b = byId(right, id);
-        const change = a && b ? (loss(a) > loss(b) ? "fixed" : loss(a) < loss(b) ? "broke" :
+        const change = isPlumbing(left) || isPlumbing(right) ? "plumbing" : a && b ? (loss(a) > loss(b) ? "fixed" : loss(a) < loss(b) ? "broke" :
           JSON.stringify(a.verdicts) === JSON.stringify(b.verdicts) ? "unchanged" : "changed") : "different cases";
         return { id, a, b, change };
       }).filter((r) => state.change === "all" || r.change === state.change);
@@ -1162,9 +1421,9 @@ if (location.pathname === "/evaluations") {
         </select></label></div>
       <div class="ev-table"><table><thead><tr><th>Case</th><th>A verdict</th><th>B verdict</th><th>A → B critical</th><th>Change</th></tr></thead>
         <tbody>${rows.map(({ id, a, b, change }) => `<tr><td><button class="ev-case-link" data-case="${id}">${esc(id)}</button></td>
-          <td><button class="ev-case-link" data-case="${id}">${rate(a?.verdict_accuracy)}</button></td>
-          <td><button class="ev-case-link" data-case="${id}">${rate(b?.verdict_accuracy)}</button></td>
-          <td><button class="ev-case-link ev-critical" data-case="${id}">${num(a?.critical_errors)} → ${num(b?.critical_errors)}</button></td>
+          <td><button class="ev-case-link" data-case="${id}">${isPlumbing(left) ? "—" : rate(a?.verdict_accuracy)}</button></td>
+          <td><button class="ev-case-link" data-case="${id}">${isPlumbing(right) ? "—" : rate(b?.verdict_accuracy)}</button></td>
+          <td><button class="ev-case-link ev-critical" data-case="${id}">${isPlumbing(left) ? "—" : num(a?.critical_errors)} → ${isPlumbing(right) ? "—" : num(b?.critical_errors)}</button></td>
           <td>${change}</td></tr>`).join("")}</tbody>
       </table></div>${rows.length ? "" : '<div class="empty">No cases match this filter.</div>'}`;
     }
@@ -1173,8 +1432,23 @@ if (location.pathname === "/evaluations") {
       const run = state.run, element = $("#ev-overview");
       if (!run) return;
       $("#ev-overview-meta").textContent = `${run.label} · ${run.status}`;
+      if (!state.pairedRuns.length && run.config.legacy) {
+        element.innerHTML = '<h3 class="ev-subhead">Archived benchmark</h3>' +
+          run.config.cases.map((id) => `<p><button class="ev-case-link" data-case="${esc(id)}">${esc(id)}</button></p>`).join("");
+        return;
+      }
+      if (!state.pairedRuns.length && isPlumbing(run)) {
+        element.innerHTML = `<div class="plumbing-label">${PLUMBING_CHECK}</div>${casesTable(run)}`;
+        return;
+      }
       if (state.pairedRuns.length === 2) {
         const [a, b] = state.pairedRuns;
+        if (isPlumbing(a) || isPlumbing(b)) {
+          const show = (r) => isPlumbing(r) ? `<div class="plumbing-label">${PLUMBING_CHECK}</div>` : board(r);
+          element.innerHTML = `<div class="ev-toolbar"><strong>Run comparison</strong><button data-exit-compare>Back to run</button></div>
+            <div class="ev-dual"><div>${esc(a.label)}${show(a)}</div><div>${esc(b.label)}${show(b)}</div></div>${compareTable(a, b)}`;
+          return;
+        }
         element.innerHTML = `<div class="ev-toolbar"><strong>A vs B</strong><button data-exit-compare>Back to run</button></div>
           <div class="ev-toolbar kv"><span>Verdict change ${changeText(difference(b.totals.verdict_accuracy, a.totals.verdict_accuracy), false, (n) => `${num(n * 100, 1)} pp`)}</span>
             <span>Critical change ${changeText(difference(b.totals.critical_errors, a.totals.critical_errors), true, num)}</span></div>
@@ -1182,7 +1456,7 @@ if (location.pathname === "/evaluations") {
             <div><h3 class="ev-subhead">B · ${esc(b.label)}</h3>${hero(b)}${board(b, a)}</div></div>${compareTable(a, b)}`;
       } else {
         const t = run.totals;
-        element.innerHTML = `${hero(run)}${board(run)}${trends(run)}${matrix(run)}
+        element.innerHTML = `${hero(run)}${board(run)}<p class="kv">${esc(evaluatorQuality(t.evaluator))}</p>${trends(run)}${matrix(run)}
           <div class="ev-actions">
             <button data-metric="rec" data-run="${run.id}" title="Harmonic mean of recall and precision">F1 ${rate(t.f1)}</button>
             <button data-metric="rec" data-run="${run.id}">Line ${rate(t.field_accuracy?.line)} · amount ${rate(t.field_accuracy?.amount)} · basis ${rate(t.field_accuracy?.basis)}</button>
@@ -1230,6 +1504,8 @@ if (location.pathname === "/evaluations") {
         ${trial.regression_error ? `<small class="c-bad">${esc(trial.regression_error)}</small>` : ""}`;
     }
     function caseDetail(data) {
+      if (data.legacy) return `<h3>${esc(data.case_id)}</h3>${data.repeats.map((trial) =>
+        `<details class="ev-find"><summary>Archived trial ${trial.repeat}</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify(trial.legacy, null, 2))}</pre></details>`).join("")}`;
       const { gold, repeats } = data;
       const rows = gold.expected.map((g) => {
         const pred = Object.fromEntries(repeats.map((t) => [t.repeat,
@@ -1283,7 +1559,7 @@ if (location.pathname === "/evaluations") {
         ${rows.length || extras.length ? "" : '<div class="empty">No findings match the selected metric.</div>'}`;
     }
     function compareDetails(a, b) {
-      if (!a || !b) return '<div class="empty">This case was scored in only one of the selected runs.</div>';
+      if (!a || !b || a.legacy || b.legacy) return '<div class="empty">This case was scored in only one of the selected runs.</div>';
       const display = (items) => items.map(({ t, p }) => `<div>${repeatLink(t, `Repeat ${t.repeat}`)}
         ${pill(outcome(p))} ${p ? `<code>${esc(p.rule)}</code>` : ""}</div>`).join("");
       const summary = (items) => JSON.stringify([...new Set(items.map(({ p }) => outcome(p)))].sort());
@@ -1433,7 +1709,9 @@ if (location.pathname === "/evaluations") {
       if (!cases.length) { $("#ev-form-status").textContent = "Choose at least one case."; return; }
       const payload = { label: data.get("label"), cases, repeats: Number(data.get("repeats")), extractor: data.get("extractor"),
         model: (data.get("model") || "scripted").trim(), fallbacks: (data.get("fallbacks") || "").split(",").map((s) => s.trim()).filter(Boolean) };
-      for (const key of ["plan", "self_review", "audit", "verify", "simulate_reviewer"]) payload[key] = data.has(key);
+      const evaluator = data.get("evaluator_model")?.trim();
+      if (evaluator) payload.evaluator_model = evaluator;
+      for (const key of ["plan", "self_review", "audit", "verify", "simulate_reviewer", "evaluator_enabled"]) payload[key] = data.has(key);
       submit.disabled = true;
       try {
         const run = await api("/evals", send("POST", payload));

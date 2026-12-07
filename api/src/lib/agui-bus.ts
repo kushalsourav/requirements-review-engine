@@ -23,7 +23,7 @@ export function subscribe(reviewId: string, fn: Listener): () => void {
   if (!set) subscribers.set(reviewId, (set = new Set()));
   set.add(fn);
   return () => {
-    set!.delete(fn);
-    if (!set!.size) subscribers.delete(reviewId);
+    // A closed stream may clean up after its replacement subscribed to this review.
+    if (set!.delete(fn) && !set!.size && subscribers.get(reviewId) === set) subscribers.delete(reviewId);
   };
 }

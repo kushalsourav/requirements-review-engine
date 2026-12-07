@@ -60,9 +60,19 @@ def replay(fixture: dict) -> tuple[dict, list[str]]:
     def check_factory(stage, response):
         return lambda: (ScriptedChatModel(script=[AIMessage(content=json.dumps(response))]), f"replay-{stage}")
 
-    for stage in ("audit", "verify"):
-        if fixture.get(stage) is not None:
+    for stage in ("audit", "verify", "report", "judge"):
+        captured = fixture.get("auxiliary", {}).get(stage) or []
+        if captured:
+            hooks[f"{stage}_model_factory"] = lambda stage=stage, captured=captured: (
+                ScriptedChatModel(script=messages_from_dict(captured)), f"replay-{stage}")
+        elif fixture.get(stage) is not None:
             hooks[f"{stage}_model_factory"] = check_factory(stage, fixture[stage])
+    live = fixture.get("live_evaluation", False)
+    hooks["legacy_review"] = not live
+    hooks["evaluator_enabled"] = bool(fixture.get("evaluator_responses"))
+    if hooks["evaluator_enabled"]:
+        evaluator_script = messages_from_dict(fixture["evaluator_responses"])
+        hooks["evaluator_factory"] = lambda: (ScriptedChatModel(script=evaluator_script), "replay-evaluator")
     answers = fixture.get("answers") or []
     options = {
         "human_review": bool(answers), "hooks": hooks,
@@ -75,7 +85,7 @@ def replay(fixture: dict) -> tuple[dict, list[str]]:
         options.update(checkpointer=InMemorySaver(serde=make_serializer()), thread_id="replay", human_review=True)
     args = (fixture["contract_text"], fixture["policy"])
     env = {**fixture.get("env", {}), "OPENROUTER_PRICING": "off", "EXTRACTOR": extractor,
-           "LLM_PROVIDER": "", "REPORT": "off",
+           "LLM_PROVIDER": "", "REPORT": "on" if "report_model_factory" in hooks else "off",
            "AUDIT": "on" if "audit_model_factory" in hooks else "off",
            "VERIFY": "on" if "verify_model_factory" in hooks else "off"}
     diffs = []
@@ -119,18 +129,29 @@ def _load_from_db(review_id: str) -> dict:
     from .pipeline import make_serializer
     dsn = os.environ.get("DATABASE_URL", "postgres://review:review@localhost:5433/review")
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        rev = conn.execute("SELECT contract_text, policy, status, extractor FROM reviews WHERE id = %s", (review_id,)).fetchone()
+        rev = conn.execute("SELECT contract_text, policy, status, extractor, live_eval FROM reviews WHERE id = %s", (review_id,)).fetchone()
         if not rev:
             sys.exit(f"review {review_id} not found")
         paused = rev["status"] == "awaiting_human"
         if not paused and rev["status"] not in ("completed", "needs_human"):
             sys.exit("only finished or paused reviews can be saved")
         extractor = "rules" if rev["extractor"] == "rules" else "agent"
-        attempt = conn.execute("SELECT max(attempt) AS a FROM model_calls WHERE review_id = %s", (review_id,)).fetchone()["a"]
+        all_calls = conn.execute("""SELECT role, attempt, step, model, planning, request, response FROM model_calls
+                                    WHERE review_id = %s AND jsonb_array_length(response) > 0 ORDER BY id""",
+                                 (review_id,)).fetchall()
+        main = [c for c in all_calls if c["role"] == "main"]
+        attempt = max((c["attempt"] for c in main), default=None)
         if attempt is None and extractor != "rules":
             sys.exit("no recorded model calls for this review (RECORD_MODEL_CALLS was off, or it used the rules extractor)")
-        calls = conn.execute("""SELECT step, model, planning, request, response FROM model_calls
-                                WHERE review_id = %s AND attempt = %s ORDER BY step""", (review_id, attempt)).fetchall()
+        calls = [c for c in main if c["attempt"] == attempt]
+        aux = {role: [m for c in all_calls if c["role"] == role for m in c["response"]]
+               for role in ("audit", "verify", "report", "judge")}
+        evaluator = [c for c in all_calls if c["role"] == "evaluator"]
+        evaluator_attempt = max((c["attempt"] for c in evaluator), default=None)
+        tape = [m for c in evaluator if c["attempt"] == evaluator_attempt for m in c["response"]]
+        live = rev.get("live_eval") or {}
+        if live.get("status") == "available" and not tape:
+            sys.exit("no evaluator calls were recorded for this review")
         rows = conn.execute("""SELECT r.line, r.kind, r.value, f.status, f.rule FROM requirements r
                                JOIN findings f ON f.requirement_id = r.id WHERE r.review_id = %s""",
                             (review_id,)).fetchall()
@@ -156,7 +177,8 @@ def _load_from_db(review_id: str) -> dict:
                               audit=_audit_fixture(state),
                               verify={"concerns": state["concerns"]} if state.get("verified") else None,
                               answers=answers)
-    return {**fixture, "extractor": extractor, "paused": paused}
+    return {**fixture, "extractor": extractor, "paused": paused, "live_evaluation": bool(live),
+            "evaluator_responses": tape if live.get("status") == "available" else [], "auxiliary": aux}
 
 
 def save_fixture(fixture: dict, path: Path) -> None:

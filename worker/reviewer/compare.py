@@ -5,7 +5,9 @@ this module checks each extracted requirement against the policy.
 """
 from __future__ import annotations
 
-from .schemas import Coverage, Finding, Policy, Requirement
+import re
+
+from .schemas import Coverage, Finding, Policy, PolicyInput, Requirement, policies
 
 from .decisions import CONFIDENCE_THRESHOLD  # noqa: F401  (single source of truth)
 
@@ -90,7 +92,45 @@ def rating_meets(actual: str, minimum: str) -> bool:
     return AM_BEST_ORDER.index(a) <= AM_BEST_ORDER.index(m)
 
 
-def check(req: Requirement, policy: Policy) -> tuple[str, str, str | None]:
+def is_statutory(req: Requirement) -> bool:
+    return (req.kind == "other" and req.line == "workers_comp" and
+            bool(re.search(r"statutory|required by (?:statute|law)", req.source_text, re.I)))
+
+
+def _check_statutory(policy: Policy) -> tuple[str, str, str | None]:
+    cov = _coverage(policy, "workers_comp")
+    cite = _cite(policy, cov, "statutory coverage")
+    if cov is None or cov.statutory is None:
+        return "needs_human", "The policy data does not confirm statutory workers' compensation coverage.", cite
+    if cov.statutory:
+        return "met", "The policy confirms statutory workers' compensation coverage.", cite
+    return "not_met", "The policy explicitly excludes statutory workers' compensation coverage.", cite
+
+
+def check(req: Requirement, policy: PolicyInput) -> tuple[str, str, str | None]:
+    if isinstance(policy, Policy):
+        return _check(req, policy)
+    all_policies = policies(policy)
+    collective = req.line == "any" or req.kind in ("carrier_rating", "admitted_carrier", "notice_of_cancellation")
+    if collective:
+        # Every carrier and policy subject to a policy-wide term must satisfy it.
+        results = [_check(req, p) for p in all_policies]
+        rank = {"not_met": 0, "needs_human": 1, "met": 2}
+        status = min((r[0] for r in results), key=rank.__getitem__)
+        reasons = [f"{p.policy_number}: {r[1]}" for p, r in zip(all_policies, results)]
+        cites = [r[2] for r in results if r[2]]
+        return status, " ".join(reasons), " | ".join(cites) or None
+    matches = [p for p in all_policies if _coverage(p, req.line)]
+    if matches:
+        # One policy must independently satisfy the line-specific requirement. Limits are not stacked.
+        rank = {"met": 0, "needs_human": 1, "not_met": 2}
+        return min((_check(req, p) for p in matches), key=lambda r: rank[r[0]])
+    return _check(req, all_policies[0])
+
+
+def _check(req: Requirement, policy: Policy) -> tuple[str, str, str | None]:
+    if is_statutory(req):
+        return _check_statutory(policy)
     label = LINE_LABELS.get(req.line, req.line)
 
     if req.kind == "coverage_limit":
@@ -135,31 +175,6 @@ def check(req: Requirement, policy: Policy) -> tuple[str, str, str | None]:
         return _check_rating(req, policy)
     if req.kind == "admitted_carrier":
         return _check_admitted(req, policy)
-    if req.kind == "__unused_rating":
-        minimum = req.value.get("min_rating")
-        if not minimum:
-            return "needs_human", "Minimum rating could not be read from the contract.", _cite(policy, field="carrier")
-        actual = policy.carrier.am_best_rating
-        if not actual:
-            return ("not_met",
-                    f"Contract requires an A.M. Best rating of {minimum} or better; carrier {policy.carrier.name} is unrated.",
-                    _cite(policy, field="carrier"))
-        try:
-            ok = rating_meets(actual, minimum)
-        except ValueError as e:
-            return "needs_human", f"Could not compare ratings: {e}.", _cite(policy, field="carrier")
-        verdict = "meets" if ok else "is below"
-        return ("met" if ok else "not_met",
-                f"Carrier rating {actual} {verdict} the required {minimum}.", _cite(policy, field="carrier"))
-
-    if req.kind == "admitted_carrier":
-        if policy.carrier.admitted:
-            return "met", f"{policy.carrier.name} is an admitted carrier.", _cite(policy, field="carrier")
-        return ("not_met",
-                f"Contract requires an admitted carrier; {policy.carrier.name} is not admitted "
-                "(a risk retention group COI carries the guaranty-fund disclaimer).",
-                _cite(policy, field="carrier"))
-
     if req.kind == "notice_of_cancellation":
         if not isinstance(req.value.get("days"), int):
             return "needs_human", "Notice period could not be read from the contract.", _cite(policy)
@@ -174,8 +189,9 @@ def check(req: Requirement, policy: Policy) -> tuple[str, str, str | None]:
     return "needs_human", f"No rule for requirement kind {req.kind!r}.", None
 
 
-def compare(requirements: list[Requirement], policy: Policy, flagged_anchors: set[str] | frozenset = frozenset(),
-            human: dict[int, dict] | None = None, flags: list[dict] | None = None) -> list[Finding]:
+def compare(requirements: list[Requirement], policy: PolicyInput, flagged_anchors: set[str] | frozenset = frozenset(),
+            human: dict[int, dict] | None = None, flags: list[dict] | None = None,
+            shadow: dict[int, dict] | None = None) -> list[Finding]:
     """One finding per requirement; every verdict comes from decisions.decide_requirement.
     Pass `flags` (with optional requirement_ids) to scope flags to the requirements they name."""
     from .decisions import decide_requirement, flagged_indexes
@@ -183,6 +199,6 @@ def compare(requirements: list[Requirement], policy: Policy, flagged_anchors: se
     out = []
     for i, req in enumerate(requirements):
         d = decide_requirement(req, policy, flagged_anchors, (human or {}).get(i),
-                               flagged=(i in hit) if hit is not None else None)
+                               flagged=(i in hit) if hit is not None else None, shadow=(shadow or {}).get(i))
         out.append(Finding(requirement_index=i, status=d.status, reason=d.reason, rule=d.rule, policy_citation=d.policy_citation))
     return out

@@ -7,7 +7,7 @@ import { sql } from "../db/client";
 import { ensureListening, subscribe } from "../lib/agui-bus";
 
 const samples = resolve(process.env.SAMPLES_DIR ?? join(import.meta.dir, "../../../samples"));
-const goldDir = join(samples, "gold");
+const goldDir = resolve(process.env.GOLD_DIR ?? join(import.meta.dir, "../../../evals/gold"));
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const caseName = /^[a-z][a-z0-9_]*$/;
 const states = ["met", "not_met", "needs_human"] as const;
@@ -24,6 +24,8 @@ const NewRun = z.object({
   audit: z.boolean().default(true),
   verify: z.boolean().default(true),
   simulate_reviewer: z.boolean().default(false),
+  evaluator_model: modelId.optional(),
+  evaluator_enabled: z.boolean().optional(),
 });
 const Correction = z.object({
   base_status: z.enum(states),
@@ -32,25 +34,37 @@ const Correction = z.object({
   note: z.string().trim().max(1500),
 });
 
+type JsonObject = object;
 type Gold = {
   id: string;
   contract: string;
   policy: string;
   tags: string[];
   baseline?: boolean;
+  review_id?: string;
+  contract_text?: string;
+  policy_data?: JsonObject;
   expected: { id: string; status: typeof states[number]; note: string; reviewer_answer?: string }[];
   expected_counts: Record<string, number>;
 };
-function getGold(id: string): Gold {
+async function getGold(id: string): Promise<Gold> {
+  if (id.startsWith("auto_")) {
+    const [row] = await sql`SELECT document FROM review_gold WHERE status = 'reviewed' AND document->>'id' = ${id}`;
+    if (!row) throw Object.assign(new Error("Gold case not found"), { code: "ENOENT" });
+    return row.document as Gold;
+  }
   return JSON.parse(readFileSync(join(goldDir, id + ".json"), "utf8")) as Gold;
 }
-function catalog(): Gold[] {
-  return readdirSync(goldDir).filter((name) => name.endsWith(".json"))
-    .map((name) => name.slice(0, -5)).filter((id) => caseName.test(id)).sort().map(getGold);
+async function catalog(): Promise<Gold[]> {
+  const files = readdirSync(goldDir).filter((name) => name.endsWith(".json"))
+    .map((name) => name.slice(0, -5)).filter((id) => caseName.test(id)).sort();
+  const promoted = await sql`SELECT document FROM review_gold WHERE status = 'reviewed' ORDER BY updated_at DESC`;
+  return [...await Promise.all(files.map(getGold)), ...promoted.map(({ document }) => document as Gold)];
 }
 function sample(file: string): string {
-  const path = resolve(samples, file);
-  const local = relative(samples, path);
+  const root = file.startsWith("gold/") ? goldDir : samples;
+  const path = resolve(root, root === goldDir ? file.slice(5) : file);
+  const local = relative(root, path);
   if (!local || local.startsWith("..")) throw new Error("Invalid sample reference");
   return readFileSync(path, "utf8");
 }
@@ -58,7 +72,8 @@ const coreFields = sql`id, created_at, label, config, status, started_at, finish
 
 export const evalRunRoutes = new Hono();
 
-evalRunRoutes.get("/cases", (c) => c.json(catalog().map(({ expected, ...entry }) => entry)));
+evalRunRoutes.get("/cases", async (c) => c.json((await catalog()).map(({ id, contract, policy, tags, baseline, expected_counts }) =>
+  ({ id, contract, policy, tags, baseline, expected_counts }))));
 
 evalRunRoutes.get("/stream", async (c) => {
   await ensureListening();
@@ -95,14 +110,14 @@ evalRunRoutes.post("/", async (c) => {
   const parsed = NewRun.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid_run", details: parsed.error.flatten() }, 400);
   const selected = parsed.data.cases;
-  const available = catalog();
+  const available = await catalog();
   const wanted = new Set(selected === "all" ? available.map((g) => g.id) : selected);
   const cases = available.filter((g) => wanted.has(g.id));
   if (!cases.length || cases.length !== wanted.size) return c.json({ error: "unknown_case" }, 400);
 
   const config = { ...parsed.data, cases: cases.map((g) => g.id) };
   const fixtures = cases.map((gold) => ({
-    gold, contract: sample(gold.contract), policy: JSON.parse(sample(gold.policy)),
+    gold, contract: gold.contract_text ?? sample(gold.contract), policy: gold.policy_data ?? JSON.parse(sample(gold.policy)),
   }));
   const run = await sql.begin(async (tx) => {
     const [created] = await tx`INSERT INTO eval_runs (label, config, totals)
@@ -131,11 +146,13 @@ evalRunRoutes.get("/:id", async (c) => {
   const history = await sql`
     SELECT id, created_at, totals - 'cases' AS totals FROM eval_runs
     WHERE label = ${run.label} AND status = 'completed'
+      AND NOT (config->>'extractor' = 'agent' AND config->>'model' = 'scripted') AND config->>'legacy' IS NULL
     ORDER BY created_at DESC LIMIT 10
   `;
   const [previous] = await sql`
     SELECT id, totals - 'cases' AS totals FROM eval_runs
     WHERE label = ${run.label} AND created_at < ${run.created_at} AND status = 'completed'
+      AND NOT (config->>'extractor' = 'agent' AND config->>'model' = 'scripted') AND config->>'legacy' IS NULL
     ORDER BY created_at DESC LIMIT 1
   `;
   return c.json({ ...run, history, previous: previous ?? null });
@@ -145,14 +162,15 @@ evalRunRoutes.get("/:id/cases/:case_id", async (c) => {
   const id = c.req.param("id");
   const name = c.req.param("case_id");
   if (!uuid.test(id) || !caseName.test(name)) return c.json({ error: "not_found" }, 404);
-  const rows = await sql`SELECT t.id, t.repeat, t.review_id, t.metrics, t.diff, t.error, t.gold, r.status AS review_status,
+  const rows = await sql`SELECT t.id, t.repeat, t.review_id, t.metrics, t.diff, t.error, t.gold, t.legacy, r.status AS review_status,
            t.regression_requested, t.regression_path, t.regression_error
       FROM eval_results t LEFT JOIN reviews r ON r.id = t.review_id
       WHERE t.run_id = ${id} AND t.case_id = ${name} ORDER BY t.repeat`;
   if (!rows.length) return c.json({ error: "not_found" }, 404);
   const gold = rows[0].gold;
+  if (rows.every((r) => r.legacy)) return c.json({ legacy: true, case_id: name, repeats: rows });
   let current = null;
-  try { current = getGold(name); }
+  try { current = await getGold(name); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   return c.json({ gold, current, repeats: rows.map(({ gold, ...run }) => run) });
 });
@@ -177,7 +195,7 @@ evalRunRoutes.patch("/:id/cases/:case_id/gold/:item_id", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_correction" }, 400);
   const [trial] = await sql`SELECT 1 FROM eval_results WHERE run_id = ${id} AND case_id = ${name} LIMIT 1`;
   if (!trial) return c.json({ error: "not_found" }, 404);
-  const gold = getGold(name);
+  const gold = await getGold(name);
   const item = gold.expected.find((row) => row.id === itemId);
   if (!item) return c.json({ error: "gold_item_not_found" }, 404);
   const { base_status, base_note, status, note } = parsed.data;
@@ -188,6 +206,15 @@ evalRunRoutes.patch("/:id/cases/:case_id/gold/:item_id", async (c) => {
   if (status === "needs_human") item.reviewer_answer = "needs_human";
   else delete item.reviewer_answer;
   gold.expected_counts = Object.fromEntries(states.map((key) => [key, gold.expected.filter((r) => r.status === key).length]));
+  if (gold.review_id) {
+    const [stored] = await sql`UPDATE review_gold SET document = ${JSON.stringify(gold)}::jsonb,
+      file_synced = false, updated_at = now()
+      WHERE review_id = ${gold.review_id} AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(document->'expected') prior
+        WHERE prior->>'id' = ${itemId} AND prior->>'status' = ${base_status} AND prior->>'note' = ${base_note}
+      ) RETURNING review_id`;
+    return stored ? c.json({ item, expected_counts: gold.expected_counts }) : c.json({ error: "gold_changed" }, 409);
+  }
   const path = join(goldDir, name + ".json");
   const draft = path + "." + crypto.randomUUID() + ".tmp";
   try {

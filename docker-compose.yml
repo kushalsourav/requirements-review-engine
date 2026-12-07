@@ -17,7 +17,7 @@ services:
       DATABASE_URL: postgres://review:review@db:5432/review
     ports: ["3000:3000"]
     volumes:
-      - ./samples/gold:/samples/gold
+      - ./evals/gold:/evals/gold
     healthcheck:
       test: ["CMD", "bun", "-e", "process.exit((await fetch('http://localhost:3000/health')).ok ? 0 : 1)"]
       interval: 3s
@@ -35,6 +35,7 @@ services:
       EVAL_API_URL: http://api:3000
     volumes:
       - ./worker/tests/fixtures/replays:/app/tests/fixtures/replays
+      - ./evals/gold:/evals/gold
     depends_on:
       api: { condition: service_healthy }   # api runs migrations on start
     deploy:
