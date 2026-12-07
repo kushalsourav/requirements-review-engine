@@ -300,6 +300,47 @@
   @media (prefers-reduced-motion: reduce) {
     .step.waiting .step-timer, .rs.streaming::after { animation: none; }
   }
+  .workspace { height: calc(100% - 48px); overflow: auto; background: var(--plate); padding: 22px min(3vw, 34px); }
+  .workspace-grid { display: grid; grid-template-columns: minmax(220px, .32fr) minmax(0, 1fr); gap: 17px; max-width: 1560px; margin: auto; align-items: start; }
+  .workspace .blk#in { position: relative; inset: auto !important; width: auto !important; height: auto !important; min-width: 0; }
+  .workspace #in .bd { overflow: visible; }
+  .workspace #contract { min-height: 265px; }
+  .workspace #policy { min-height: 144px; }
+  .review-results { min-width: 0; padding: 18px; display: flex; flex-direction: column; gap: 13px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--block); }
+  .review-results .heading { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .review-results .heading h1 { margin: 0; font-size: 22px; letter-spacing: -.03em; }
+  .review-action { background: var(--block); border: 1px solid var(--line); border-radius: 5px; color: var(--ink); font: inherit; padding: 6px 8px; cursor: pointer; }
+  .review-action[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .review-stepper { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }
+  .review-stepper button { font: 10px var(--mono); }
+  .review-stepper button.active { border-color: var(--accent); color: var(--accent); }
+  .review-stepper button.done { color: var(--ok); }
+  .review-stepper time { margin-left: auto; color: var(--muted); font: 10px var(--mono); }
+  .review-results #live-score { margin: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .workspace .findings-scroll { max-height: min(65vh, 620px); overflow: auto; padding-bottom: 4px; }
+  .verdict-panel { padding: 13px 15px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 6px; }
+  .verdict-panel h2 { font: 650 18px var(--sans); margin: 0 0 4px; }
+  .verdict-panel p { margin: 0; color: var(--muted); }
+  .verdict-panel.met { border-left-color: var(--ok); background: var(--ok-soft); }
+  .verdict-panel.not_met { border-left-color: var(--bad); background: var(--bad-soft); }
+  .verdict-panel.needs_human { border-left-color: var(--warn); background: var(--warn-soft); }
+  .finding-summary { position: sticky; top: 0; z-index: 2; background: var(--block); padding: 6px 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .finding-table { border-collapse: collapse; width: 100%; font-size: 12px; text-align: left; }
+  .finding-table th { color: var(--muted); background: var(--plate); font-weight: 600; white-space: nowrap; }
+  .finding-table :is(th, td) { padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .finding-table .details-row { background: var(--plate); }
+  .finding-table .details-row q { display: block; margin: 4px 0; }
+  .finding-table .requirement-link, .clause-link { font: inherit; text-align: left; border: 0; padding: 0; color: var(--accent); text-decoration: underline; background: transparent; cursor: pointer; }
+  .finding-table select { width: auto; margin-top: 5px; }
+  .finding-table .status { min-width: 75px; }
+  .findings-table-scroll { overflow: auto; }
+  .review-timeline { min-width: 0; border: 1px solid var(--line); border-radius: 5px; padding: 6px; }
+  .review-timeline > summary { cursor: pointer; padding: 5px; }
+  .review-timeline #think-scroll { max-height: 390px; }
+  .workspace [data-stage].stage-hidden { display: none; }
+  #out .finding-table th { white-space: normal; }
+  @media (max-width: 800px) { .workspace-grid { grid-template-columns: 1fr; } .workspace { padding: 10px; } .review-results { padding: 10px; } }
 </style>
 </head>
 <body>
@@ -307,7 +348,7 @@
 <div class="top">
   <h1>REQUIREMENTS REVIEW ENGINE</h1>
   <span class="tag">contract requirements → checked against a policy · the LLM reads, code decides</span>
-  <div class="right"><nav class="mode" aria-label="Workspace"><a id="mode-review" href="/">Review</a><a id="mode-eval" href="/evaluations">Benchmark</a></nav><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
+  <div class="right"><nav class="mode" aria-label="Workspace"><a id="mode-review" href="/">Findings</a><button class="review-action" id="how-view" type="button" aria-pressed="false">How it works</button><a id="mode-eval" href="/evaluations">Benchmark</a></nav><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
 </div>
 
 <div id="viewport">
@@ -390,6 +431,21 @@
   </div>
 </div>
 </div>
+
+<main id="review-workspace" class="workspace" hidden>
+  <div class="workspace-grid">
+    <div id="workspace-intake"></div>
+    <section class="review-results" aria-label="Review findings">
+      <div class="heading"><h1>Findings</h1><button class="review-action" id="workspace-log" type="button">Event log</button></div>
+      <nav id="review-stepper" class="review-stepper" aria-label="Review pipeline"></nav>
+      <div id="workspace-score"></div>
+      <div class="findings-scroll" id="workspace-findings"></div>
+      <details class="review-timeline" id="workspace-timeline">
+        <summary>Thinking timeline</summary><div id="workspace-think"></div>
+      </details>
+    </section>
+  </div>
+</main>
 
 <dialog id="benchmark-drawer" aria-labelledby="benchmark-heading">
   <div class="ev-toolbar"><strong id="benchmark-heading">Gold benchmark</strong><button class="lnk" id="close-benchmark">Close</button></div>
@@ -612,11 +668,71 @@ const thinkFollow = useFollowLive({ scroller: $("#think-scroll"), content: $("#t
   chip: $("#think-follow"), jump: $("#think-jump") });
 const logFollow = useFollowLive({ scroller: $("#log-scroll"), content: $("#dbody"),
   chip: $("#log-follow"), jump: $("#log-jump"), onResume: () => renderDrawer() });
+let workspaceMode = "findings", stageFilter, latestReview;
+let stages = {}, currentStage, stageStart;
+const STAGES = [["claim", "Claim"], ["parse", "Parse"], ["extract", "Agent"], ["ground", "Ground"], ["compare", "Compare"], ["gate", "Gate"]];
+function selectWorkspace(mode) {
+  workspaceMode = mode;
+  const findings = mode === "findings";
+  $("#review-workspace").hidden = !findings;
+  $("#viewport").hidden = findings;
+  $("#how-view").setAttribute("aria-pressed", String(!findings));
+  $("#mode-review").toggleAttribute("aria-current", findings);
+  if (findings) {
+    $("#mode-review").setAttribute("aria-current", "page");
+    $("#workspace-intake").append($("#in"));
+    $("#workspace-score").append($("#live-score"));
+    $("#workspace-findings").append($("#outbd"));
+    $("#workspace-think").append($("#think-panel"));
+  } else {
+    $("#stage").insertBefore($("#in"), $("#queue"));
+    const port = $("#out");
+    port.insertBefore($("#live-score"), port.querySelector(".bd"));
+    port.querySelector(".bd").append($("#think-panel"), $("#outbd"));
+    fit();
+  }
+  showTab(findings ? "find" : "think");
+}
+function updateStepper(stage, status = "running") {
+  if (!STAGES.some(([key]) => key === stage)) return;
+  if (status === "running" && currentStage !== stage) {
+    currentStage = stage;
+    stageStart = performance.now();
+  } else if (currentStage === stage && status !== "running") currentStage = null;
+  stages[stage] = status;
+  renderStepper();
+}
+function renderStepper() {
+  $("#review-stepper").innerHTML = STAGES.map(([key, label]) => {
+    const state = stages[key];
+    const done = state && state !== "running";
+    return `<button class="review-action ${done ? "done" : state ? "active" : ""}" data-stage-filter="${key}"
+      aria-pressed="${stageFilter === key}">${done ? "✓ " : state ? "● " : ""}${label}</button>`;
+  }).join("") + '<time id="stage-timer"></time>';
+}
+function filterTimeline(stage) {
+  stageFilter = stage;
+  $$("#thinkbd .step").forEach((el) => el.classList.toggle("stage-hidden", !!stage && el.dataset.stage !== stage));
+  renderStepper();
+}
+function timelineStage(stage, state) {
+  if (!STAGES.some(([key]) => key === stage) || stage === "extract") return;
+  note(STAGES.find(([key]) => key === stage)[1], stageText(stage, state.detail) || state.status, "", "", stage);
+}
+$("#review-stepper").addEventListener("click", (event) => {
+  const key = event.target.closest("[data-stage-filter]")?.dataset.stageFilter;
+  if (key) { $("#workspace-timeline").open = true; filterTimeline(stageFilter === key ? null : key); }
+});
+setInterval(() => {
+  const el = $("#stage-timer");
+  if (el) el.textContent = currentStage ? `${((performance.now() - stageStart) / 1000).toFixed(1)}s` : "";
+}, 250);
+
 const T = { card: null, step: 0, texts: {}, reasons: {}, calls: {} };
 function showTab(which) {
   $("#tab-think").classList.toggle("on", which === "think"); $("#tab-find").classList.toggle("on", which === "find");
-  $("#think-panel").hidden = which !== "think";
-  $("#outbd").classList.toggle("on", which === "find");
+  $("#think-panel").hidden = workspaceMode !== "findings" && which !== "think";
+  $("#outbd").classList.toggle("on", workspaceMode === "findings" || which === "find");
 }
 function thinkAppend(el) { const bd = $("#thinkmain"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); }
 function finishCard(card) {
@@ -628,6 +744,8 @@ function finishCard(card) {
 }
 function startCard(card, step) {
   card.className = "step active waiting";
+  card.dataset.stage = "extract";
+  card.classList.toggle("stage-hidden", !!stageFilter && stageFilter !== "extract");
   card.dataset.started = String(performance.now());
   card.innerHTML = `<div class="sh"><span>Step ${step}</span><span class="step-timer">0.0s</span></div><div class="body"></div>`;
 }
@@ -667,8 +785,10 @@ function cardNote(title, text, extra = "") {
   el.innerHTML = `<div class="sh"><span>${esc(title)}</span></div><div class="th">${esc(text)}</div>${extra}`;
   cardBody().prepend(el);
 }
-function note(title, text, cls = "harness", extra = "") {
+function note(title, text, cls = "harness", extra = "", stage = "extract") {
   const el = document.createElement("div"); el.className = "step " + cls;
+  el.dataset.stage = stage;
+  el.classList.toggle("stage-hidden", !!stageFilter && stageFilter !== stage);
   el.innerHTML = `<div class="sh"><span>${esc(title)}</span></div><div class="th">${esc(text)}</div>${extra}`;
   thinkAppend(el);
 }
@@ -919,7 +1039,11 @@ async function flushEvents() {
 
 async function handle(ev, id) {
   logEvent(ev, id);
-  if (ev.type === "CUSTOM" && ev.name === "live_eval") { liveScore(ev.value); return; }
+  if (ev.type === "CUSTOM" && ev.name === "live_eval") {
+    liveScore(ev.value);
+    if (!latestReview && ev.value?.items?.length) renderProvisional(ev.value, currentId);
+    return;
+  }
   if (ev.type === "CUSTOM" && ev.name === "harness.basis_corrected") {
     note("Basis correction", `${ev.value.anchor} · ${ev.value.from ?? "unspecified"} → ${ev.value.to}`); return;
   }
@@ -934,6 +1058,8 @@ async function handle(ev, id) {
       for (const op of ev.delta) {
         const m = /^\/pipeline\/(\w+)$/.exec(op.path); if (!m) continue;
         const v = op.value || {}; let stage = m[1];
+        updateStepper(stage, v.status);
+        if (v.status !== "running") timelineStage(stage, v);
         if (v.status === "running" && stage !== "evaluator") continue;
         if (stage === "evaluator") {
           evaluationPipe(v.status === "running");
@@ -958,6 +1084,7 @@ async function handle(ev, id) {
     }
     case "STEP_STARTED": {
       const name = ev.stepName;
+      updateStepper(name);
       if (name === "agent.model") {
         newCard(); hot("llm"); startWait(`thinking · step ${T.step}`);
         setCell("extract", "hot", `step ${T.step} · thinking`); flow("llm_core", { dur: 300 }); return;
@@ -1034,7 +1161,7 @@ async function handle(ev, id) {
       if (["queued", "processing"].includes(r.status)) { follow(currentId, id); return; }
       if (ev.result?.status === "awaiting_human" && r.status !== "awaiting_human") { follow(currentId, id); return; }
       await flow("core_out"); hot("out", r.status === "awaiting_human" ? "warn" : "hot");
-      render(r); showTab("find"); return;
+      render(r); selectWorkspace("findings"); return;
     }
     case "RUN_ERROR": {
       stopWait(); hot("queue", "err");
@@ -1127,7 +1254,7 @@ function follow(id, after = 0) {
 }
 
 function reset() {
-  finish(); stopWait(); state = {}; allEvents = []; firstLog = renderedLog = 0; renderGeneration++; q = []; cursor = 0; lastSeen = 0; setStreamPaused(false);
+  finish(); stopWait(); latestReview = null; stages = {}; currentStage = null; stageFilter = null; renderStepper(); state = {}; allEvents = []; firstLog = renderedLog = 0; renderGeneration++; q = []; cursor = 0; lastSeen = 0; setStreamPaused(false);
   Object.assign(T, { card: null, step: 0, texts: {}, reasons: {}, calls: {} });
   $$(".cell").forEach((c) => { c.className = "cell" + (c.classList.contains("decide") ? " decide" : ""); $(".d", c).textContent = ""; $(".n i", c).textContent = ""; });
   $$("#db [data-t]").forEach((s) => s.classList.remove("lit"));
@@ -1162,31 +1289,97 @@ function reportCard(rep) {
     <b class="kv">gaps</b>${ul(rep.gaps)}<b class="kv">still open</b>${ul(rep.open)}
     ${rep.email ? `<details><summary class="kv">draft email to the client</summary><pre>${esc(rep.email)}</pre></details>` : ""}</div>`;
 }
+let findingFilter = "";
+const statusLabels = { met: "✓ Met", not_met: "✕ Not met", needs_human: "! Flagged", dismissed: "– Dismissed", pending: "… Checking" };
+function verdictBanner(sum, count, provisional = false) {
+  const { met = 0, not_met = 0, needs_human = 0 } = sum;
+  const tone = not_met ? "not_met" : needs_human ? "needs_human" : met ? "met" : "";
+  const title = not_met ? `${not_met} of ${count} requirements not met` : needs_human ? "Review needed"
+    : met ? `${met} of ${count} requirements met` : "No confirmed requirements yet";
+  const recommendation = not_met ? "Request evidence or changes for the unmet requirements."
+    : needs_human ? "Review the flagged requirements before confirming coverage."
+    : met && !provisional ? "Retain the verified findings and their supporting quotes." : "Findings update as policy checks come in.";
+  return `<section class="verdict-panel ${tone}"><h2>${title}${needs_human ? ` · ${needs_human} flagged` : ""}</h2><p>${recommendation}</p></section>`;
+}
+function requiredDisplay(f) {
+  const v = f.required || {};
+  if (f.kind === "coverage_limit") return `${money(v.amount)} · ${String(v.basis || "").replaceAll("_", " ")}`;
+  if (f.kind === "notice_of_cancellation") return `${v.days} days`;
+  return /carrier/.test(f.kind) ? describe(f) : Object.keys(v).length ? Object.values(v).join(" · ") : "Required";
+}
+function applyFindingFilter() {
+  $$("#outbd [data-finding-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.findingFilter === findingFilter)));
+  $$("#outbd tr.finding-row").forEach((row) => {
+    const hide = !!findingFilter && row.dataset.status !== findingFilter;
+    row.hidden = hide;
+    row.nextElementSibling.hidden = hide || row.dataset.expanded !== "true";
+  });
+}
+function findingMatrix(r, provisional = false) {
+  const sum = r.summary || {}, rows = r.findings || [];
+  const statusOrder = { not_met: 0, needs_human: 1, pending: 2, met: 3, dismissed: 4 };
+  return `${verdictBanner(sum, rows.filter((f) => f.status !== "dismissed").length, provisional)}
+    <div class="finding-summary" aria-live="polite" aria-label="Filter findings">
+      <button class="review-action" data-finding-filter="">All</button>
+      ${["met", "not_met", "needs_human"].map((status) => `<button class="review-action" data-finding-filter="${status}">${statusLabels[status]} ${sum[status] ?? 0}</button>`).join("")}
+    </div>
+    <div class="findings-table-scroll"><table class="finding-table"><thead><tr>
+      <th>#</th><th>Requirement</th><th>Clause</th><th>Required</th><th>Policy value</th><th>Status</th><th>Gap</th>
+    </tr></thead><tbody>${[...rows].sort((a, b) => (statusOrder[a.status] ?? 9) - (statusOrder[b.status] ?? 9)).map((f, i) => {
+      const status = f.status || "pending", anchor = f.contract_citation?.anchor, n = f.requirement_index ?? i;
+      const label = esc(f.kind === "coverage_limit" ? LINES[f.line] || f.line : describe(f));
+      return `<tr class="finding-row" data-status="${esc(status)}" data-row="${n}" data-expanded="false">
+        <td>${n + 1}</td><td><button type="button" class="requirement-link" aria-expanded="false">${label}</button></td>
+        <td>${anchor ? `<button class="clause-link" type="button" data-anchor="${esc(anchor)}">${esc(anchor.replace("Section ", "`"))}</button>` : "—"}</td>
+        <td>${esc(requiredDisplay(f))}</td><td>${esc(f.actual_label ?? f.policy_citation ?? "—")}</td>
+        <td class="status"><span class="pill ${esc(status)}">${statusLabels[status] || esc(status)}</span></td>
+        <td>${status !== "met" && status !== "pending" ? esc(f.gap ?? f.reason ?? "Review evidence") : "—"}</td>
+      </tr><tr class="details-row" hidden><td colspan="7">
+        <strong>Verified quote</strong><q>${esc(f.contract_citation?.text || "Pending evidence")}</q>
+        ${f.policy_citation ? `<p>Policy field · ${esc(f.policy_citation)}</p>` : ""}
+        ${f.reason ? `<p>${esc(f.reason)} ${f.rule ? `<code>${esc(f.rule)}</code>` : ""}</p>` : ""}
+        ${readingDetails(f.crosscheck)}
+        ${f.finding_id ? `<label>Record a correction <select data-fid="${esc(f.finding_id)}"><option value="">Select verdict</option>
+          <option value="met">Met</option><option value="not_met">Not met</option><option value="needs_human">Flagged</option>
+        </select><span></span></label>` : ""}
+      </td></tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+function renderProvisional(live, id) {
+  const rows = (live.items || []).map((item) => {
+    const reading = item.main || item.evaluator || item.rules;
+    return reading && { ...reading, crosscheck: item, required: reading.value, requirement_index: item.requirement_index,
+      status: item.state === "AGREE" ? reading.status : "needs_human", contract_citation: { anchor: reading.anchor, text: reading.quote } };
+  }).filter(Boolean);
+  const counts = { met: 0, not_met: 0, needs_human: 0 };
+  rows.forEach((row) => { if (row.status in counts) counts[row.status]++; });
+  if (rows.length) {
+    $("#outbd").innerHTML = findingMatrix({ id, findings: rows, summary: counts }, true);
+    applyFindingFilter();
+  }
+}
+$("#outbd").addEventListener("click", (event) => {
+  const filter = event.target.closest("[data-finding-filter]");
+  if (filter) { findingFilter = filter.dataset.findingFilter; applyFindingFilter(); }
+  const row = event.target.closest("tr.finding-row");
+  if (!row || event.target.closest(".clause-link")) return;
+  const expanded = row.dataset.expanded !== "true";
+  row.dataset.expanded = String(expanded);
+  row.nextElementSibling.hidden = !expanded;
+  $(".requirement-link", row).setAttribute("aria-expanded", String(expanded));
+});
 function render(r) {
   const s = r.summary || {}, bd = $("#outbd");
+  latestReview = r;
   if (r.live_eval) liveScore(r.live_eval);
-  if (r.status === "failed") { bd.innerHTML = `<div class="f"><span class="pill not_met">failed</span><div class="why">${esc(r.error)}</div></div>`; return; }
+  if (r.status === "failed") { bd.innerHTML = `<section class="verdict-panel not_met"><h2>Review failed</h2><p>${esc(r.error)}</p></section>`; return; }
   if (r.status === "awaiting_human") return renderReview(r);
   hubCounts(s); $("#find-n").textContent = r.findings.length;
-  const order = { not_met: 0, needs_human: 1, met: 2, dismissed: 3 };
-  const priority = (f) => f.crosscheck?.state === "CONFLICT" ? 2 : f.crosscheck?.state === "POSSIBLE_EXTRA" ? 1 : 0;
-  bd.innerHTML = `
-    <div class="tiles"><div class="tile"><b class="c-ok">${s.met ?? 0}</b>met</div><div class="tile"><b class="c-bad">${s.not_met ?? 0}</b>not met</div><div class="tile"><b class="c-warn">${s.needs_human ?? 0}</b>human</div></div>
+  bd.innerHTML = `${findingMatrix(r)}
     ${r.gold_case ? `<div class="flag"><b>Gold candidate · ${esc(r.gold_case.status)}</b><br>
       ${r.gold_case.status === "unreviewed" ? '<button class="lnk" id="promote-gold">Promote to gold</button>' : "Available in the benchmark"}</div>` : ""}
-    ${reportCard(r.report)}
-    <div class="meta">${s.dismissed ? `${s.dismissed} dismissed by the reviewer (not counted) · ` : ""}${esc(r.status)} · ${esc(r.extractor)} · ${esc(r.prompt_version)}${s.tokens ? ` · ${s.tokens} tok` : ""}${"cost_usd" in s ? ` · ${s.cost_usd == null ? "cost unknown" : "$" + Number(s.cost_usd).toFixed(4)}` : ""}${s.note ? " · " + esc(s.note) : ""}</div>
-    ${(s.flags || []).map((f) => `<div class="flag"><b>Flagged by agent · ${esc(f.anchor)}${s.reviewed_by_human ? " · seen by reviewer" : ""}</b><br>${esc(f.reason)}</div>`).join("")}
-    ${[...r.findings].sort((a, b) => priority(b) - priority(a) || order[a.status] - order[b.status]).map((f) => `
-      <div class="f ${f.status === "dismissed" ? "dismissed" : ""} ${priority(f) ? "cross-disputed" : ""}">
-        <div class="row"><span class="pill ${f.status}">${f.status.replace("_", " ")}</span><span class="req">${esc(describe(f))}</span>${f.rule ? `<span class="rule" title="decision rule">${esc(f.rule)}</span>` : ""}</div>
-        <div class="why">${esc(priority(f) ? f.crosscheck.reason : f.reason)}</div>
-        ${readingDetails(f.crosscheck)}
-        <div class="more"><b>${esc(f.contract_citation.anchor)}</b> · <q>${esc(f.contract_citation.text)}</q><br>${esc(f.policy_citation ?? "")} · conf ${Number(f.confidence).toFixed(2)}
-          <div class="fbk">wrong? → <select data-fid="${f.finding_id}"><option value="">—</option><option value="met">met</option><option value="not_met">not met</option><option value="needs_human">needs human</option></select><span></span></div>
-        </div>
-      </div>`).join("")}`;
-  $$(".f", bd).forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("select,details,button,a")) el.classList.toggle("open"); }));
+    ${reportCard(r.report)}`;
+  applyFindingFilter();
   $("#promote-gold", bd)?.addEventListener("click", async (e) => {
     const button = e.currentTarget;
     button.disabled = true;
@@ -1199,7 +1392,7 @@ function render(r) {
       button.disabled = false;
     }
   });
-  $$(".fbk select", bd).forEach((sel) => sel.addEventListener("change", async () => {
+  $$("select[data-fid]", bd).forEach((sel) => sel.addEventListener("change", async () => {
     if (!sel.value) return;
     const res = await fetch(`/reviews/${r.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ finding_id: sel.dataset.fid, corrected_status: sel.value, reviewer: "demo" }) });
     sel.nextElementSibling.textContent = res.ok ? "saved" : "error";
@@ -1260,7 +1453,7 @@ function renderReview(r) {
 /* ---------- run ---------- */
 async function run() {
   let policy; try { policy = JSON.parse($("#policy").value); } catch { alert("Policy is not valid JSON"); return; }
-  reset(); $("#run").disabled = true;
+  reset(); findingFilter = ""; selectWorkspace("findings"); $("#run").disabled = true;
   const res = await fetch("/reviews", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": "ui-" + crypto.randomUUID() }, body: JSON.stringify({ contract_text: $("#contract").value, policy, customer_ref: "demo-ui" }) });
   const body = await res.json();
   if (!res.ok) { $("#run").disabled = false; hot("api", "err"); kv("api-state", "last", `${res.status} rejected`); $("#outbd").innerHTML = `<div class="f"><span class="pill not_met">${res.status}</span><div class="why">${esc(JSON.stringify(body.details ?? body))}</div></div>`; showTab("find"); return; }
@@ -1308,6 +1501,11 @@ async function openBenchmark() {
   const isEval = location.pathname === "/evaluations";
   $(isEval ? "#mode-eval" : "#mode-review").setAttribute("aria-current", "page");
   if (isEval) return;
+  selectWorkspace("findings");
+  renderStepper();
+  $("#mode-review").addEventListener("click", (event) => { event.preventDefault(); selectWorkspace("findings"); });
+  $("#how-view").addEventListener("click", () => selectWorkspace("how"));
+  $("#workspace-log").addEventListener("click", () => { renderDrawer(); $("#drawer").classList.add("open"); });
   $("#mode-eval").addEventListener("click", (event) => { event.preventDefault(); openBenchmark(); });
   $("#close-benchmark").addEventListener("click", () => $("#benchmark-drawer").close());
   const files = await (await fetch("/samples")).json(), name = (f) => f.replace(/\.(txt|json)$/, "").replaceAll("_", " ");
