@@ -291,6 +291,15 @@
   #outbd { overflow: auto; min-height: 0; }
   #drawer .follow-area { padding: 0 10px; }
   #drawer .follow-area > .db { padding-inline: 0; }
+  .step.active { border-left: 3px solid var(--accent); }
+  .step.waiting .step-timer { animation: wait-glow 1.4s ease-in-out infinite; }
+  @keyframes wait-glow { 50% { opacity: .5; } }
+  .rs.streaming::after { content: " ▍"; color: var(--accent); animation: trace-caret 1s step-end infinite; }
+  @keyframes trace-caret { 50% { opacity: 0; } }
+  .model-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (prefers-reduced-motion: reduce) {
+    .step.waiting .step-timer, .rs.streaming::after { animation: none; }
+  }
 </style>
 </head>
 <body>
@@ -390,7 +399,11 @@
 <aside id="drawer">
   <div class="dh">Full event log <span id="dmeta"></span><button class="lnk" id="closelog">close ✕</button></div>
   <div class="follow-area">
-    <div class="follow-toolbar"><button id="log-follow" type="button">● Following live</button></div>
+    <div class="follow-toolbar">
+      <button id="log-follow" type="button">● Following live</button>
+      <button id="older-events" type="button" hidden>Earlier 200</button>
+      <button id="newer-events" type="button" hidden>Later 200</button>
+    </div>
     <div class="db follow-scroll" id="log-scroll" tabindex="0" aria-label="Event log">
       <div id="dbody"><div class="empty">Run a review to see its events.</div></div>
     </div>
@@ -598,7 +611,7 @@ const RING_IN = { parse: "r_claim_parse", extract: "r_parse_extract", ground: "r
 const thinkFollow = useFollowLive({ scroller: $("#think-scroll"), content: $("#thinkbd"),
   chip: $("#think-follow"), jump: $("#think-jump") });
 const logFollow = useFollowLive({ scroller: $("#log-scroll"), content: $("#dbody"),
-  chip: $("#log-follow"), jump: $("#log-jump") });
+  chip: $("#log-follow"), jump: $("#log-jump"), onResume: () => renderDrawer() });
 const T = { card: null, step: 0, texts: {}, reasons: {}, calls: {} };
 function showTab(which) {
   $("#tab-think").classList.toggle("on", which === "think"); $("#tab-find").classList.toggle("on", which === "find");
@@ -606,13 +619,48 @@ function showTab(which) {
   $("#outbd").classList.toggle("on", which === "find");
 }
 function thinkAppend(el) { const bd = $("#thinkmain"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); }
+function finishCard(card) {
+  if (!card?.classList.contains("active")) return;
+  card.classList.remove("active", "waiting");
+  $$(".rs.streaming", card).forEach((el) => el.classList.remove("streaming"));
+  const elapsed = (performance.now() - Number(card.dataset.started)) / 1000;
+  $(".step-timer", card).textContent = `✓ ${elapsed.toFixed(1)}s`;
+}
+function startCard(card, step) {
+  card.className = "step active waiting";
+  card.dataset.started = String(performance.now());
+  card.innerHTML = `<div class="sh"><span>Step ${step}</span><span class="step-timer">0.0s</span></div><div class="body"></div>`;
+}
+function startCardResponse(card) {
+  card?.classList.remove("waiting");
+}
+function addText(el, text) {
+  if (!text) return;
+  if (!el.lastChild || el.lastChild.nodeType !== Node.TEXT_NODE) el.append(document.createTextNode(""));
+  el.lastChild.appendData(text);
+}
+function notesBody(card, label, css) {
+  const details = document.createElement("details"), summary = document.createElement("summary"), body = document.createElement("div");
+  summary.textContent = label;
+  body.className = css;
+  details.append(summary, body);
+  card.appendChild(details);
+  return body;
+}
 function newCard() {
-  T.step++; const el = document.createElement("div"); el.className = "step";
-  el.innerHTML = `<div class="sh"><span>step ${T.step}</span><span class="meta">waiting for model…</span></div><div class="body"></div>`;
+  finishCard(T.card);
+  const el = document.createElement("div");
+  startCard(el, ++T.step);
   thinkAppend(el); thinkFollow.step(); T.card = el; T.cardStart = Date.now(); $("#think-n").textContent = T.step; return el;
 }
 function cardBody() { return $(".body", T.card || newCard()); }
-function cardMeta(text) { if (T.card) $(".meta", T.card).textContent = text; }
+setInterval(() => {
+  for (const card of [T.card, evaluatorLane?.card?.closest(".step")]) {
+    if (card?.classList.contains("active")) {
+      $(".step-timer", card).textContent = `${((performance.now() - Number(card.dataset.started)) / 1000).toFixed(1)}s`;
+    }
+  }
+}, 240);
 function cardNote(title, text, extra = "") {
   // A notice about the current model call goes at the top of that step's card.
   const el = document.createElement("div"); el.className = "step harness"; el.style.margin = "0 0 6px";
@@ -665,8 +713,7 @@ function handleEvaluator(ev, id) {
     if (E.card) return E.card;
     pane.querySelector(".empty")?.remove();
     const node = document.createElement("div");
-    node.className = "step";
-    node.innerHTML = `<div class="sh"><span>step ${++E.step}</span></div><div class="body"></div>`;
+    startCard(node, ++E.step);
     pane.appendChild(node);
     thinkFollow.step();
     E.card = $(".body", node);
@@ -681,18 +728,26 @@ function handleEvaluator(ev, id) {
     return E.parts[key];
   }
   if (ev.type === "STEP_STARTED" && ev.stepName === "agent.model") {
-    E.card = null; card();
+    finishCard(E.card?.closest(".step")); E.card = null; card();
+  } else if (ev.type === "STEP_FINISHED" && ev.stepName === "agent.tools") {
+    finishCard(E.card?.closest(".step"));
   } else if (ev.type === "TEXT_MESSAGE_CONTENT") {
-    part(ev.messageId, "th").textContent += ev.delta || "";
+    const block = card();
+    startCardResponse(block.closest(".step"));
+    E.parts[ev.messageId] ??= notesBody(block, "Show model notes", "model-notes");
+    addText(E.parts[ev.messageId], ev.delta);
   } else if (ev.type === "REASONING_MESSAGE_CONTENT") {
     const key = ev.messageId;
     if (!E.parts[key]) {
       const el = document.createElement("details");
-      el.innerHTML = '<summary>Model reasoning</summary><div class="rs"></div>';
+      el.innerHTML = '<summary>Show reasoning</summary><div class="rs streaming"></div>';
       card().append(el);
       E.parts[key] = $(".rs", el);
     }
-    E.parts[key].textContent += ev.delta || "";
+    startCardResponse(card().closest(".step"));
+    addText(E.parts[key], ev.delta);
+  } else if (ev.type === "REASONING_MESSAGE_END" || ev.type === "REASONING_END") {
+    E.parts[ev.messageId]?.classList.remove("streaming");
   } else if (ev.type === "TOOL_CALL_START") {
     const el = document.createElement("div");
     el.className = "call";
@@ -704,8 +759,11 @@ function handleEvaluator(ev, id) {
   } else if (ev.type === "CUSTOM") {
     if (ev.name === "evaluator.started") { evaluatorLabel(ev.value?.model, "reading"); evaluationPipe(true); }
     if (ev.name === "harness.basis_corrected") part(`basis-${id}`, "call").textContent = `Quote basis → ${ev.value?.to}`;
-    if (ev.name === "agent.summary") part(`summary-${id}`, "call").textContent =
-      `${ev.value?.requirements ?? 0} recorded · ${ev.value?.tokens ?? 0} tokens`;
+    if (ev.name === "agent.summary") {
+      const summary = part(`summary-${id}`, "call");
+      summary.textContent = `${ev.value?.requirements ?? 0} recorded · ${ev.value?.tokens ?? 0} tokens`;
+      finishCard(summary.closest(".step"));
+    }
   }
 }
 function liveScore(live) {
@@ -762,7 +820,8 @@ resetThinking();
 
 /* ---------- event log (mini) + full log drawer ---------- */
 let allEvents = [];
-let renderedLog = 0;
+let firstLog = 0, renderedLog = 0;
+const LOG_WINDOW = 200;
 const NOISY = new Set(["TOOL_CALL_ARGS", "TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT", "STEP_FINISHED", "TOOL_CALL_END", "TEXT_MESSAGE_END", "REASONING_MESSAGE_END", "REASONING_END"]);
 function logEvent(ev, id) {
   allEvents.push({ id, ev });
@@ -775,46 +834,87 @@ function logEvent(ev, id) {
     line.innerHTML = `#${id} <b>${esc(ev.type)}</b> ${esc(extra)}`;
     bd.prepend(line); while (bd.children.length > 7) bd.lastChild.remove();
   }
-  if ($("#drawer").classList.contains("open")) renderDrawer();
+  if ($("#drawer").classList.contains("open")) scheduleLog();
 }
-function renderDrawer() {
+let logFrame = 0;
+function scheduleLog() {
+  if (logFrame) return;
+  logFrame = requestAnimationFrame(() => { logFrame = 0; renderDrawer(); });
+}
+function renderDrawer(windowStart) {
   $("#dmeta").textContent = `${allEvents.length} AG-UI events · ${$("#rid").textContent}`;
-  const appended = allEvents.slice(renderedLog);
-  if (!appended.length) return;
   const body = $("#dbody");
-  body.querySelector(".empty")?.remove();
-  body.insertAdjacentHTML("beforeend", appended.map(({ id, ev }) => {
-    const { type, timestamp, ...rest } = ev;
-    const cls = type === "RUN_ERROR" ? "error" : String(ev.name || "").startsWith("harness") ? "warn" : "";
-    return `<div class="ev ${cls}"><div class="eh"><span>#${id}</span><b>${esc(type)}</b><span></span><span></span><span>${timestamp ? esc(new Date(timestamp).toLocaleTimeString()) : ""}</span></div><pre>${esc(JSON.stringify(rest, null, 2))}</pre></div>`;
-  }).join(""));
-  renderedLog = allEvents.length;
+  const recent = Math.max(0, allEvents.length - LOG_WINDOW);
+  const explicit = typeof windowStart === "number";
+  const target = explicit ? Math.min(recent, Math.max(0, windowStart))
+    : logFollow.following ? recent : firstLog;
+  if (target < firstLog || target > renderedLog || explicit) {
+    body.replaceChildren(); renderedLog = target;
+  }
+  if (target > firstLog && !explicit) {
+    while (body.firstElementChild && Number(body.firstElementChild.dataset.index) < target) body.firstElementChild.remove();
+  }
+  firstLog = target;
+  const last = Math.min(allEvents.length, target + LOG_WINDOW);
+  const appended = allEvents.slice(renderedLog, last);
+  if (appended.length) {
+    body.querySelector(".empty")?.remove();
+    body.insertAdjacentHTML("beforeend", appended.map(({ id, ev }, i) => {
+      const { type, timestamp, ...rest } = ev;
+      const cls = type === "RUN_ERROR" ? "error" : String(ev.name || "").startsWith("harness") ? "warn" : "";
+      const label = ev.stepName || ev.name || ev.toolCallName || ev.delta?.[0]?.path || "";
+      return `<details class="ev ${cls}" data-index="${renderedLog + i}" data-event="${id}">
+        <summary class="eh"><span>#${id}</span><b>${esc(type)}</b><span></span><span></span><span>${esc(label)}</span></summary>
+        <pre>${esc(JSON.stringify(rest, null, 2))}</pre></details>`;
+    }).join(""));
+    renderedLog = last;
+  }
+  $("#older-events").hidden = firstLog === 0;
+  $("#newer-events").hidden = renderedLog >= allEvents.length;
+  if (explicit) $("#log-scroll").focus({ preventScroll: true });
 }
+$("#older-events").onclick = () => { logFollow.pause(); renderDrawer(firstLog - LOG_WINDOW); };
+$("#newer-events").onclick = () => { logFollow.pause(); renderDrawer(firstLog + LOG_WINDOW); };
+
 /* ---------- AG-UI event handling ---------- */
 let state = {}, currentId = null, es = null, runOver = false;
-const q = []; let busy = false, streamPaused = false;
+let q = [], cursor = 0, eventFrame = 0, handling = false, streamPaused = false, renderGeneration = 0;
 function setStreamPaused(value) {
   streamPaused = value;
   const button = $("#pause-stream");
   button.textContent = value ? "Resume stream" : "Pause stream";
   button.setAttribute("aria-pressed", String(value));
-  if (!value && q.length && !busy) pump();
+  if (!value) scheduleEvents();
 }
 $("#pause-stream").addEventListener("click", () => setStreamPaused(!streamPaused));
-
 function enqueue(ev, id) {
-  if (id) lastSeen = Math.max(lastSeen, id);
+  if (id && id <= lastSeen) return;
+  if (id) lastSeen = id;
   q.push([ev, id]);
-  if (!busy && !streamPaused) pump();
+  scheduleEvents();
 }
-async function pump() {
-  busy = true;
-  while (q.length && !streamPaused) {
-    const [ev, id] = q.shift();
-    try { if (ev.source === "evaluator") handleEvaluator(ev, id); else await handle(ev, id); }
-    catch (error) { console.error(error, ev); }
+function scheduleEvents() {
+  if (!eventFrame && !handling && !streamPaused && cursor < q.length)
+    eventFrame = requestAnimationFrame(flushEvents);
+}
+async function flushEvents() {
+  eventFrame = 0;
+  handling = true;
+  const deadline = performance.now() + 8, generation = renderGeneration;
+  try {
+    while (!streamPaused && generation === renderGeneration && cursor < q.length && performance.now() < deadline) {
+      const [ev, id] = q[cursor++];
+      try {
+        if (ev.source === "evaluator") handleEvaluator(ev, id);
+        else await handle(ev, id);
+      } catch (error) { console.error(error, ev); }
+    }
+    if (cursor === q.length) { q = []; cursor = 0; }
+    else if (cursor > 1000) { q = q.slice(cursor); cursor = 0; }
+  } finally {
+    handling = false;
+    scheduleEvents();
   }
-  busy = false;
 }
 
 async function handle(ev, id) {
@@ -823,11 +923,11 @@ async function handle(ev, id) {
   if (ev.type === "CUSTOM" && ev.name === "harness.basis_corrected") {
     note("Basis correction", `${ev.value.anchor} · ${ev.value.from ?? "unspecified"} → ${ev.value.to}`); return;
   }
-  flow("core_log", { dur: 250 });
+  if (!NOISY.has(ev.type) && !pathEls.core_log.classList.contains("lit")) flow("core_log", { dur: 250 });
   switch (ev.type) {
     case "RUN_STARTED":
       kv("q-state", "state", "locked by a worker"); lightTables("agui_events"); $("#hub").classList.add("spin"); $("#hub-st").textContent = "running";
-      await flow("queue_core", { dur: 400 }); hot("core"); return;
+      flow("queue_core", { dur: 400 }); hot("core"); return;
     case "STATE_SNAPSHOT": state = ev.snapshot; return;
     case "STATE_DELTA": {
       applyPatch(state, ev.delta);
@@ -868,28 +968,32 @@ async function handle(ev, id) {
       if (name === "verify") { setCell("gate", "hot", "a model is checking the answers…"); return; }
       if (name === "review") { setCell("gate", "warn", "paused · waiting for a reviewer"); $("#hub-st").textContent = "awaiting human"; return; }
       setCell(name, "running");
-      if (RING_IN[name]) await flow(RING_IN[name], { dur: 260 });
+      if (RING_IN[name]) flow(RING_IN[name], { dur: 260 });
       if (name === "persist") flow("core_db");
       return;
     }
     case "STEP_FINISHED":
-      if (ev.stepName === "agent.model") { stopWait(); cardMeta(`${((Date.now() - T.cardStart) / 1000).toFixed(1)}s`); kv("llm-state", "state", `answered · step ${T.step}`); }
+      if (ev.stepName === "agent.model") { stopWait(); startCardResponse(T.card); kv("llm-state", "state", `answered · step ${T.step}`); }
+      if (ev.stepName === "agent.tools") finishCard(T.card);
       return;
     case "TEXT_MESSAGE_START": {
-      stopWait(); const el = document.createElement("div"); el.className = "th"; cardBody().prepend(el);
-      T.texts[ev.messageId] = el; return;
+      stopWait(); startCardResponse(T.card);
+      T.texts[ev.messageId] = notesBody(cardBody(), "Show model notes", "model-notes"); return;
     }
     case "TEXT_MESSAGE_CONTENT": {
-      const el = T.texts[ev.messageId] || (T.texts[ev.messageId] = cardBody().appendChild(Object.assign(document.createElement("div"), { className: "th" })));
-      el.textContent += ev.delta; $("#hub-t").textContent = el.textContent.slice(-160); return;
+      startCardResponse(T.card);
+      T.texts[ev.messageId] ??= notesBody(cardBody(), "Show model notes", "model-notes");
+      addText(T.texts[ev.messageId], ev.delta); return;
     }
     case "REASONING_MESSAGE_START": {
-      stopWait(); const d = document.createElement("details"); d.innerHTML = `<summary>model reasoning</summary><div class="rs"></div>`;
-      cardBody().prepend(d); T.reasons[ev.messageId] = $(".rs", d); return;
+      stopWait(); startCardResponse(T.card);
+      T.reasons[ev.messageId] = notesBody(cardBody(), "Show reasoning", "rs streaming"); return;
     }
-    case "REASONING_MESSAGE_CONTENT": { const el = T.reasons[ev.messageId]; if (el) el.textContent += ev.delta; return; }
+    case "REASONING_MESSAGE_CONTENT": { const el = T.reasons[ev.messageId]; if (el) addText(el, ev.delta); return; }
+    case "REASONING_MESSAGE_END": case "REASONING_END":
+      T.reasons[ev.messageId]?.classList.remove("streaming"); return;
     case "TOOL_CALL_START": {
-      stopWait(); const el = document.createElement("div"); el.className = "call";
+      stopWait(); startCardResponse(T.card); const el = document.createElement("div"); el.className = "call";
       el.innerHTML = `→ <span class="nm">${esc(ev.toolCallName)}</span>(<span class="args"></span>)<span class="res">…</span>`;
       cardBody().appendChild(el); T.calls[ev.toolCallId] = { el, args: "", name: ev.toolCallName };
       setCell("extract", "hot", `step ${T.step} · ${ev.toolCallName.replace(/_requirements?/, "")}`); return;
@@ -922,8 +1026,10 @@ async function handle(ev, id) {
     }
     case "CUSTOM": return custom(ev.name, ev.value);
     case "RUN_FINISHED": {
-      stopWait(); finish(); $("#hub").classList.remove("spin");
-      const r = await (await fetch(`/reviews/${currentId}`)).json();
+      stopWait(); finishCard(T.card); finish(); $("#hub").classList.remove("spin");
+      const runId = currentId;
+      const r = await (await fetch(`/reviews/${runId}`)).json();
+      if (runId !== currentId) return;
       // A replayed stream ends at each run's end: if a later run exists (the review was resumed), follow it.
       if (["queued", "processing"].includes(r.status)) { follow(currentId, id); return; }
       if (ev.result?.status === "awaiting_human" && r.status !== "awaiting_human") { follow(currentId, id); return; }
@@ -998,27 +1104,30 @@ function finish() { if (es) { es.close(); es = null; } $("#run").disabled = fals
 let lastSeen = 0;
 function follow(id, after = 0) {
   currentId = id; if (es) es.close();
-  es = new EventSource(`/reviews/${id}/stream${after ? `?after=${after}` : ""}`);
+  const connection = new EventSource(`/reviews/${id}/stream${after ? `?after=${after}` : ""}`);
+  es = connection;
   Object.assign($("#cancel"), { hidden: false, disabled: false, textContent: "cancel" });
   $("#health").innerHTML = `<span class="led on"></span>sse connected`;
   runOver = false;
-  es.onmessage = (m) => {
+  connection.onopen = () => { if (es === connection) $("#health").textContent = "● SSE connected"; };
+  connection.onmessage = (m) => {
+    if (es !== connection) return;
     const ev = JSON.parse(m.data);
     if (ev.type === "RUN_FINISHED" || (ev.type === "RUN_ERROR" && (ev.code === "dead" || ev.code === "cancelled"))) {
-      runOver = true; es.close(); es = null;            // close first, so the server's end of stream is not an error
+      runOver = true; connection.close(); es = null;            // close first, so the server's end of stream is not an error
       $("#health").innerHTML = `<span class="led"></span>sse closed · run over`;
     }
     enqueue(ev, Number(m.lastEventId));
   };
-  es.onerror = () => {
+  connection.onerror = () => {
     // EventSource reconnects by itself and resends Last-Event-ID; the server answers 204 once the run is over.
-    if (runOver) return;
+    if (runOver || es !== connection) return;
     $("#health").innerHTML = es && es.readyState === EventSource.CLOSED ? `<span class="led"></span>sse closed` : `<span class="led"></span>sse reconnecting…`;
   };
 }
 
 function reset() {
-  finish(); stopWait(); state = {}; allEvents = []; renderedLog = 0; q.length = 0; lastSeen = 0; setStreamPaused(false);
+  finish(); stopWait(); state = {}; allEvents = []; firstLog = renderedLog = 0; renderGeneration++; q = []; cursor = 0; lastSeen = 0; setStreamPaused(false);
   Object.assign(T, { card: null, step: 0, texts: {}, reasons: {}, calls: {} });
   $$(".cell").forEach((c) => { c.className = "cell" + (c.classList.contains("decide") ? " decide" : ""); $(".d", c).textContent = ""; $(".n i", c).textContent = ""; });
   $$("#db [data-t]").forEach((s) => s.classList.remove("lit"));

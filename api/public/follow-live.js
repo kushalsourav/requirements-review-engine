@@ -1,5 +1,5 @@
 /** Follow a growing DOM timeline. Use the same controller for any scrolling panel. */
-globalThis.useFollowLive = function useFollowLive({ scroller, content, chip, jump, threshold = 40 }) {
+globalThis.useFollowLive = function useFollowLive({ scroller, content, chip, jump, threshold = 40, onResume = () => {} }) {
   let following = true;
   let unseen = 0;
   let lastTop = 0;
@@ -36,6 +36,7 @@ globalThis.useFollowLive = function useFollowLive({ scroller, content, chip, jum
     unseen = 0;
     smoothUntil = 0;
     paint();
+    onResume();
     bottom(animate);
   }
 
