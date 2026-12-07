@@ -1,4 +1,4 @@
--- Corgi Requirements Review Engine: initial schema
+-- Requirements Review Engine: initial schema
 -- Shared by the API (Drizzle mirrors these tables) and the Python worker.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   status           text NOT NULL DEFAULT 'queued'
                    CHECK (status IN ('queued','processing','completed','needs_human','failed')),
   contract_text    text NOT NULL,
-  policy           jsonb NOT NULL,          -- structured policy from Corgi's policy system
+  policy           jsonb NOT NULL,          -- structured policy from the policy system
   prompt_version   text,
   schema_version   text,
   summary          jsonb,                   -- counts of met / not_met / needs_human

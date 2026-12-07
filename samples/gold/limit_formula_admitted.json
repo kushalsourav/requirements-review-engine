@@ -1,0 +1,48 @@
+{
+  "id": "limit_formula_admitted",
+  "contract": "gold/limit-formula.txt",
+  "policy": "policy_admitted.json",
+  "expected": [
+    {
+      "id": "eo-floor",
+      "line": "tech_eo",
+      "kind": "coverage_limit",
+      "quote": "Technology errors and omissions insurance with a per claim limit equal to the greater of $2,000,000 or twice the annual fees",
+      "value": {
+        "amount": 2000000,
+        "basis": "per_claim",
+        "floor": true
+      },
+      "anchor": "Section 6.1",
+      "status": "needs_human",
+      "rule_family": "R2",
+      "note": "The stated minimum is met. Annual fees are needed to check the formula.",
+      "reviewer_answer": "needs_human"
+    },
+    {
+      "id": "cyber-floor",
+      "line": "cyber",
+      "kind": "coverage_limit",
+      "quote": "cyber liability insurance with a per claim limit equal to the greater of $3,000,000 or the value of replacement data",
+      "value": {
+        "amount": 3000000,
+        "basis": "per_claim",
+        "floor": true
+      },
+      "anchor": "Section 6.2",
+      "status": "not_met",
+      "rule_family": "R4",
+      "note": ""
+    }
+  ],
+  "expected_counts": {
+    "met": 0,
+    "not_met": 1,
+    "needs_human": 1
+  },
+  "tags": [
+    "formula",
+    "limits"
+  ],
+  "baseline": false
+}

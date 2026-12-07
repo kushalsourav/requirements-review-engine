@@ -15,6 +15,7 @@ import sys
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from langchain_core.messages import AIMessage, messages_from_dict
 
@@ -65,13 +66,15 @@ def replay(fixture: dict) -> tuple[dict, list[str]]:
     answers = fixture.get("answers") or []
     options = {
         "human_review": bool(answers), "hooks": hooks,
-        "agent_model_factory": lambda: (ScriptedChatModel(script=script), "replay"),
         "fallback_factory": lambda: [],
     }
-    if answers:
-        options.update(checkpointer=InMemorySaver(serde=make_serializer()), thread_id="replay")
+    extractor = fixture.get("extractor", "agent")
+    if extractor == "agent":
+        options["agent_model_factory"] = lambda: (ScriptedChatModel(script=script), "replay")
+    if answers or fixture.get("paused"):
+        options.update(checkpointer=InMemorySaver(serde=make_serializer()), thread_id="replay", human_review=True)
     args = (fixture["contract_text"], fixture["policy"])
-    env = {**fixture.get("env", {}), "OPENROUTER_PRICING": "off", "EXTRACTOR": "agent",
+    env = {**fixture.get("env", {}), "OPENROUTER_PRICING": "off", "EXTRACTOR": extractor,
            "LLM_PROVIDER": "", "REPORT": "off",
            "AUDIT": "on" if "audit_model_factory" in hooks else "off",
            "VERIFY": "on" if "verify_model_factory" in hooks else "off"}
@@ -84,8 +87,8 @@ def replay(fixture: dict) -> tuple[dict, list[str]]:
                 diffs.append("review pause differs from the recording")
                 break
             result = run_review(*args, **options, resume=round_answers)
-        if result.get("interrupt"):
-            diffs.append("replayed review still awaits answers")
+        if bool(result.get("interrupt")) != bool(fixture.get("paused")):
+            diffs.append("replayed review wait state differs from the recording")
     key = lambda d: json.dumps(d, sort_keys=True, default=str)
     got, want = Counter(map(key, _expected(result))), Counter(map(key, fixture["expected"]))
     diffs.extend(f"only in replay:   {g}" for g in sorted((got - want).elements()))
@@ -116,13 +119,15 @@ def _load_from_db(review_id: str) -> dict:
     from .pipeline import make_serializer
     dsn = os.environ.get("DATABASE_URL", "postgres://review:review@localhost:5433/review")
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        rev = conn.execute("SELECT contract_text, policy, status FROM reviews WHERE id = %s", (review_id,)).fetchone()
+        rev = conn.execute("SELECT contract_text, policy, status, extractor FROM reviews WHERE id = %s", (review_id,)).fetchone()
         if not rev:
             sys.exit(f"review {review_id} not found")
-        if rev["status"] not in ("completed", "needs_human"):
-            sys.exit("only finished reviews with persisted findings can be saved")
+        paused = rev["status"] == "awaiting_human"
+        if not paused and rev["status"] not in ("completed", "needs_human"):
+            sys.exit("only finished or paused reviews can be saved")
+        extractor = "rules" if rev["extractor"] == "rules" else "agent"
         attempt = conn.execute("SELECT max(attempt) AS a FROM model_calls WHERE review_id = %s", (review_id,)).fetchone()["a"]
-        if attempt is None:
+        if attempt is None and extractor != "rules":
             sys.exit("no recorded model calls for this review (RECORD_MODEL_CALLS was off, or it used the rules extractor)")
         calls = conn.execute("""SELECT step, model, planning, request, response FROM model_calls
                                 WHERE review_id = %s AND attempt = %s ORDER BY step""", (review_id, attempt)).fetchall()
@@ -140,13 +145,36 @@ def _load_from_db(review_id: str) -> dict:
             checkpoint = saver.get_tuple({"configurable": {"thread_id": review_id}})
             if checkpoint:
                 state = checkpoint.checkpoint["channel_values"]
+    if paused and not state.get("findings"):
+        sys.exit("paused review has no checkpoint findings")
     expected = [{"line": r["line"], "kind": r["kind"], "value": r["value"], "status": r["status"], "rule": r["rule"]}
                 for r in rows]
-    return fixture_from_calls(rev["contract_text"], rev["policy"], calls, expected,
+    if paused:
+        expected = _expected(state)
+    fixture = fixture_from_calls(rev["contract_text"], rev["policy"], calls, expected,
                               note=f"review {review_id}, attempt {attempt}, status {rev['status']}",
                               audit=_audit_fixture(state),
                               verify={"concerns": state["concerns"]} if state.get("verified") else None,
                               answers=answers)
+    return {**fixture, "extractor": extractor, "paused": paused}
+
+
+def save_fixture(fixture: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        draft = Path(out.name)
+    try:
+        draft.write_text(json.dumps(fixture, indent=1, default=str) + "\n", encoding="utf-8")
+        if path.exists():
+            draft.chmod(path.stat().st_mode & 0o777)
+        else:
+            draft.chmod(0o644)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            owner = path.stat() if path.exists() else path.parent.stat()
+            os.chown(draft, owner.st_uid, owner.st_gid)
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -163,8 +191,7 @@ def main() -> None:
     print("same findings as recorded" if not diffs else "DIFFERENT:\n  " + "\n  ".join(diffs))
     if a.save:
         path = Path(a.save)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(fixture, indent=1, default=str) + "\n", encoding="utf-8")
+        save_fixture(fixture, path)
         print(f"saved {a.save}")
     sys.exit(1 if diffs else 0)
 

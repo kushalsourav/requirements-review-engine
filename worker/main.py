@@ -20,6 +20,7 @@ from reviewer.agui import AguiSink
 from reviewer.pipeline import make_serializer, run_review
 from reviewer.breaker import PgBreaker
 from reviewer.errors import Cancelled
+from reviewer import eval_jobs
 from reviewer.queue import (PgProgress, agui_writer, cancel_requested, claim, complete, fail, mark_cancelled,
                             model_call_recorder, pause, reap_stale)
 from reviewer.version import ENGINE_VERSION
@@ -97,6 +98,9 @@ def process_one(conn: psycopg.Connection, checkpointer=None) -> bool:
     if not job:
         return False
     rid = job["review_id"]
+    trial = eval_jobs.load_trial(conn, rid)
+    if trial:
+        eval_jobs.start_trial(conn, trial)
     sink = AguiSink(_logging_writer(agui_writer(conn, rid), rid), thread_id=str(rid),
                     run_id=f"{job['id']}:{job['attempts']}")
     sink.run_started(job["attempts"], job["max_attempts"])
@@ -108,32 +112,49 @@ def process_one(conn: psycopg.Connection, checkpointer=None) -> bool:
         if resume is not None:
             sink.custom("review.resumed", {"answers": len(resume)})
         hooks = {"should_cancel": lambda: cancel_requested(conn, rid),
-                 "recorder": model_call_recorder(conn, rid, job["attempts"]) if os.environ.get("RECORD_MODEL_CALLS", "on") != "off" else None,
+                 "recorder": model_call_recorder(conn, rid, job["attempts"])
+                 if trial or os.environ.get("RECORD_MODEL_CALLS", "on") != "off" else None,
                  "progress": PgProgress(conn, rid), "breaker": _breaker()}
-        result = run_review(job["contract_text"], job["policy"], emit=sink, checkpointer=checkpointer,
-                            thread_id=str(rid), resume=resume, hooks=hooks)
-        if result.get("interrupt"):
-            pause(conn, job, result)
-            sink.custom("review.awaiting_human", result["interrupt"])
-            sink.run_finished({"status": "awaiting_human", "items": len(result["interrupt"]["items"]),
-                               "extractor": result.get("extractor"), "engine_version": ENGINE_VERSION})
-            log.info("review %s paused for a reviewer: %d items", rid, len(result["interrupt"]["items"]))
-            return True
-        sink.start("persist")
-        complete(conn, job, result)
-        sink("persist", detail={"findings": len(result["findings"]), "status": result["status"]})
-        sink.run_finished({"status": result["status"], "summary": result["summary"], "extractor": result["extractor"],
-                           "engine_version": ENGINE_VERSION})
+        args = (job["contract_text"], job["policy"])
+        options = dict(emit=sink, checkpointer=checkpointer, thread_id=str(rid), resume=resume, hooks=hooks)
+        result = eval_jobs.run_trial(run_review, trial, args, options) if trial else run_review(*args, **options)
+        with conn.transaction():
+            if trial:
+                sink.custom("eval.runtime", {"seconds": time.perf_counter() - started})
+            if result.get("interrupt"):
+                pause(conn, job, result)
+                sink.custom("review.awaiting_human", result["interrupt"])
+                sink.run_finished({"status": "awaiting_human", "items": len(result["interrupt"]["items"]),
+                                   "extractor": result.get("extractor"), "engine_version": ENGINE_VERSION})
+                if trial and trial["config"]["simulate_reviewer"]:
+                    eval_jobs.enqueue_resume(conn, rid, eval_jobs.simulated_answers(trial, result))
+                elif trial:
+                    eval_jobs.finish_trial(conn, trial, rid, result)
+                log.info("review %s paused for a reviewer: %d items", rid, len(result["interrupt"]["items"]))
+                return True
+            sink.start("persist")
+            complete(conn, job, result)
+            sink("persist", detail={"findings": len(result["findings"]), "status": result["status"]})
+            sink.run_finished({"status": result["status"], "summary": result["summary"], "extractor": result["extractor"],
+                               "engine_version": ENGINE_VERSION})
+            if trial:
+                eval_jobs.finish_trial(conn, trial, rid, result)
         log.info("review %s -> %s %s via %s (%.0f ms)", rid, result["status"], result["summary"],
                  result["extractor"], (time.perf_counter() - started) * 1000)
     except Cancelled as exc:
-        mark_cancelled(conn, job)
-        sink.run_error(str(exc), code="cancelled")
+        with conn.transaction():
+            mark_cancelled(conn, job)
+            sink.run_error(str(exc), code="cancelled")
+            if trial:
+                eval_jobs.finish_trial(conn, trial, rid, error="Review cancelled")
         log.info("review %s cancelled: %s", rid, exc)
     except Exception as exc:  # noqa: BLE001 — any failure is retried, then dead-lettered
         msg = f"{type(exc).__name__}: {exc}"
-        new_status = fail(conn, job, msg)
-        sink.run_error(msg[:500], code="dead" if new_status == "dead" else "retrying")
+        with conn.transaction():
+            new_status = fail(conn, job, msg)
+            sink.run_error(msg[:500], code="dead" if new_status == "dead" else "retrying")
+            if trial and new_status == "dead":
+                eval_jobs.finish_trial(conn, trial, rid, error=msg[:500])
         log.error("review %s failed (attempt %s): %s -> %s\n%s", rid, job["attempts"], msg,
                   new_status, traceback.format_exc())
     return True
@@ -152,6 +173,7 @@ def main() -> None:
                 if n := reap_stale(conn):
                     log.warning("requeued %d stale jobs", n)
                 last_reap = time.monotonic()
+            eval_jobs.process_background(conn)
             if not process_one(conn, checkpointer):
                 time.sleep(POLL_SECONDS)
 

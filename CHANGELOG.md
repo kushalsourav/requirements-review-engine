@@ -4,7 +4,9 @@ Versions follow semver. The running version is in `VERSION`, returned by `GET /h
 
 ## 0.8.0 — 2026-12-07
 
-- Added 11 gold test cases, a repeatable evaluation runner, persisted trial results, and a dashboard at /evaluations.
+- Added one-file-per-case gold labels, a queued evaluation runner, and recorded review links for each trial.
+- Added live evaluation progress, scorecard and confusion matrix, per-case diffs, two-run comparisons, and same-label trends in the Review/Evaluation UI.
+- Added gold correction previews and replay-fixture exports. Migration 0008 preserves the earlier 0007 benchmark batches and introduces run-level and trial-level tables.
 - Added model profiles and feature switches for comparing the agent, rules, and audit/verify ablations.
 - Draft reports strip Markdown fences and use the template when the email is missing.
 - Audit retries once and keeps bounded failure diagnostics in the stage log.

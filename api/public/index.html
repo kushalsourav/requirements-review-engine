@@ -157,13 +157,99 @@
   .ev.warn .eh { background: var(--warn-soft); } .ev.error .eh { background: var(--bad-soft); }
   .ev pre { margin: 0; padding: 8px 9px; font: 11px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
   .hint { margin: 8px 9px 0; padding: 7px 9px; border-radius: 4px; background: var(--warn-soft); color: #6b4300; font: 11.5px var(--sans); }
+  [hidden] { display: none !important; }
+  .mode { display: flex; gap: 2px; padding: 2px; background: var(--plate); border: 1px solid var(--line); border-radius: 6px; }
+  .mode a { display: block; padding: 3px 9px; text-decoration: none; color: var(--muted); font: 600 11px var(--mono); }
+  .mode a[aria-current="page"] { color: var(--accent); background: #fff; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); }
+  body.eval-mode #viewport, body.eval-mode #rid, body.eval-mode #cancel { display: none; }
+  #evaluation { height: calc(100% - 48px); overflow: auto; padding: 18px; background: radial-gradient(#e6e8ec 1px, transparent 1px) 0 0 / 16px 16px; }
+  #eval-grid { display: grid; grid-template-columns: minmax(210px, .85fr) minmax(470px, 2.3fr) minmax(290px, 1.15fr); gap: 14px; max-width: 1640px; margin: auto; align-items: start; }
+  #evaluation .blk { position: relative; min-width: 0; }
+  #evaluation .bd { padding: 10px; }
+  #evaluation button:not(.run), #eval-dialog button:not(.run) { font: 600 11px var(--mono); border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); cursor: pointer; padding: 5px 8px; }
+  #evaluation button:disabled { opacity: .45; cursor: default; }
+  #evaluation a, #eval-dialog a { color: var(--accent); }
+  #evaluation :focus-visible, #eval-dialog :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ev-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 8px; }
+  .ev-toolbar .kv { overflow-wrap: anywhere; }
+  .ev-run { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: start; border-top: 1px solid var(--line); padding: 7px 0; }
+  #evaluation .ev-select-run { display: block; text-align: left; width: 100%; border-color: transparent !important; font: inherit !important; }
+  #evaluation .ev-select-run[aria-current="true"] { border-color: var(--accent) !important; background: var(--accent-soft); }
+  .ev-run-label { display: flex; align-items: center; gap: 6px; font-weight: 700; overflow-wrap: anywhere; }
+  .ev-run .chips { margin: 3px 0; align-items: center; }
+  .ev-run .chips span { max-width: 100%; overflow-wrap: anywhere; }
+  .ev-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: 0 0 8px; }
+  .ev-dot.completed { background: var(--ok); }
+  .ev-dot.failed { background: var(--bad); }
+  .ev-dot.running { background: var(--accent); animation: hubpulse 1.2s infinite; }
+  .ev-kpis { display: flex; flex-wrap: wrap; gap: 4px 10px; font: 11px var(--mono); margin-top: 4px; }
+  .ev-critical { color: var(--bad); }
+  .ev-hero { background: var(--bad-soft); color: var(--bad); border: 1px solid #ef9b96; border-radius: 6px; padding: 10px; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #evaluation .ev-hero button { color: var(--bad); border-color: #ef9b96; background: #fff; }
+  .ev-hero strong { font: 700 19px var(--mono); }
+  .ev-hero span { font: 11px var(--mono); }
+  .ev-board { isolation: isolate; position: relative; display: grid; grid-template-areas: "rec critical prec" "human hub stable" ". ops ."; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 8px 1px; }
+  .ev-board svg { z-index: -1; position: absolute; inset: 0; width: 100%; height: 100%; }
+  #evaluation .ev-tile { min-height: 67px; text-align: left; font: 10px var(--mono); background: #fff; overflow-wrap: anywhere; }
+  #evaluation .ev-tile b { font: 700 17px var(--mono); display: block; margin-top: 4px; }
+  #evaluation .ev-tile .delta { font: 10px var(--mono); }
+  #evaluation .ev-tile.hub { background: var(--accent-soft); text-align: center; border-color: var(--accent); }
+  #evaluation .ev-tile.critical { background: var(--bad-soft); border-color: #ef9b96; color: var(--bad); }
+  .ev-board .hub b { font-size: 23px !important; }
+  .ev-board .rec { grid-area: rec; } .ev-board .prec { grid-area: prec; } .ev-board .critical { grid-area: critical; }
+  .ev-board .human { grid-area: human; } .ev-board .hub { grid-area: hub; } .ev-board .stable { grid-area: stable; } .ev-board .ops { grid-area: ops; }
+  .ev-trends { margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  #evaluation .ev-spark { padding: 4px; min-width: 72px; font-size: 10px; text-align: left; }
+  .ev-spark svg { width: 76px; height: 26px; display: block; stroke: var(--accent); }
+  .ev-spark:first-child svg { stroke: var(--bad); }
+  .ev-subhead { margin: 12px 0 5px; font: 650 11px var(--mono); letter-spacing: .05em; text-transform: uppercase; }
+  .ev-matrix { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; text-align: center; align-items: center; margin: 6px 0; font: 10px var(--mono); }
+  .ev-matrix .diag { background: var(--ok-soft) !important; }
+  .ev-matrix .unsafe { color: var(--bad) !important; border-color: var(--bad) !important; background: var(--bad-soft) !important; }
+  .ev-matrix button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  .ev-table { overflow: auto; margin-top: 6px; }
+  .ev-table table { width: 100%; border-collapse: collapse; text-align: left; font: 11px var(--mono); background: #fff; }
+  .ev-table :is(th,td) { padding: 6px 5px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ev-table th { background: var(--plate); }
+  #evaluation .ev-table th button { text-align: left; padding: 2px; border: 0; background: var(--plate); }
+  #evaluation .ev-case-link { padding: 1px 0 !important; border: 0 !important; color: var(--accent) !important; text-decoration: underline; text-align: left; overflow-wrap: anywhere; }
+  .ev-state { color: var(--muted); background: var(--plate); }
+  .ev-state.pass { color: var(--ok); background: var(--ok-soft); }
+  .ev-state.fail { color: var(--bad); background: var(--bad-soft); }
+  .ev-state.flaky { color: var(--warn); background: var(--warn-soft); }
+  .ev-find { margin: 6px 0; border: 1px solid var(--line); border-radius: 5px; padding: 7px; overflow-wrap: anywhere; }
+  .ev-find > summary { cursor: pointer; font-weight: 600; }
+  .ev-find.wrong { border-color: #ef9b96; } .ev-find.missing { border-color: #f0c47a; }
+  .ev-find .pill { margin: 2px; } .ev-find q { display: block; margin: 4px 0; }
+  .ev-find p { margin: 4px 0; }
+  .ev-repeat { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 5px; }
+  .ev-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .ev-review-links { padding: 0; list-style: none; margin: 4px 0 12px; }
+  .ev-review-links li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .ev-dual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .ev-dual .ev-tile b { font-size: 13px !important; } .ev-dual .ev-tile { min-height: 70px; }
+  .ev-dual .ev-board { gap: 3px; }
+  #eval-dialog, #gold-dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 6px; width: min(460px, 95vw); max-height: 90vh; }
+  :is(#eval-dialog,#gold-dialog)::backdrop { background: #17181b55; }
+  :is(#eval-dialog,#gold-dialog) h2 { font: 650 14px var(--mono); margin: 0 0 9px; }
+  .ev-form { display: grid; gap: 7px; }
+  .ev-form :is(input[type="text"], input[type="number"], textarea) { width: 100%; border: 1px solid var(--line); border-radius: 5px; padding: 7px; font: 12px var(--mono); }
+  .ev-form label { display: block; }
+  .ev-form fieldset { border: 1px solid var(--line); border-radius: 5px; }
+  .ev-form .ev-options { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #ev-catalog { max-height: 155px; overflow: auto; }
+  #gold-preview { background: var(--plate); padding: 8px; overflow-wrap: anywhere; white-space: pre-wrap; font: 11px var(--mono); }
+  @media (max-width: 1120px) { #eval-grid { grid-template-columns: minmax(180px, .65fr) minmax(370px, 1.5fr); } #ev-detail-panel { grid-column: 2; } }
+  @media (max-width: 420px) { .eval-mode .top { padding: 0 8px; gap: 5px; } .eval-mode .top h1 { font-size: 11px; } }
+  @media (max-width: 640px) { #eval-grid { display: block; } #eval-grid .blk { margin-bottom: 12px; } #evaluation { padding: 10px; } .top .tag { display: none; } .top .right { gap: 5px; } }
 </style>
 </head>
 <body>
+<script>if (location.pathname === "/evaluations") document.body.classList.add("eval-mode");</script>
 <div class="top">
   <h1>REQUIREMENTS REVIEW ENGINE</h1>
   <span class="tag">contract requirements → checked against a policy · the LLM reads, code decides</span>
-  <div class="right"><a href="/evaluations">Evaluations</a><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
+  <div class="right"><nav class="mode" aria-label="Workspace"><a id="mode-review" href="/">Review</a><a id="mode-eval" href="/evaluations">Evaluation</a></nav><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
 </div>
 
 <div id="viewport">
@@ -804,6 +890,9 @@ async function load(file, target) { $(target).value = await (await fetch(`/sampl
     $("#health").innerHTML = `<span class="led ${h.ok ? "on" : ""}"></span>api ${h.ok ? "online" : "down"}`;
     $("#ver").textContent = h.version ? `v${h.version}` : "";
   } catch { $("#health").innerHTML = `<span class="led"></span>api down`; }
+  const isEval = location.pathname === "/evaluations";
+  $(isEval ? "#mode-eval" : "#mode-review").setAttribute("aria-current", "page");
+  if (isEval) return;
   const files = await (await fetch("/samples")).json(), name = (f) => f.replace(/\.(txt|json)$/, "").replaceAll("_", " ");
   $("#contractSel").innerHTML = files.filter((f) => f.endsWith(".txt")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
   $("#policySel").innerHTML = files.filter((f) => f.endsWith(".json")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
@@ -829,6 +918,574 @@ async function load(file, target) { $(target).value = await (await fetch(`/sampl
   const fromHash = location.hash.slice(1);
   if (/^[0-9a-f-]{36}$/i.test(fromHash)) { reset(); $("#rid").textContent = "review " + fromHash.slice(0, 8); $("#run").disabled = true; follow(fromHash); }
 })();
+</script>
+<main id="evaluation" hidden>
+  <div id="eval-grid">
+    <section class="blk" aria-labelledby="ev-list-heading">
+      <div class="hd" id="ev-list-heading">Eval runs</div>
+      <div class="bd">
+        <div class="ev-toolbar">
+          <button id="ev-new" type="button">+ New run</button>
+          <button id="ev-compare" type="button" disabled>Compare</button>
+        </div>
+        <p id="ev-status" class="kv" role="status"></p>
+        <div id="ev-runs"></div>
+      </div>
+    </section>
+    <section class="blk" aria-labelledby="ev-overview-heading">
+      <div class="hd"><span id="ev-overview-heading">Run overview</span><small id="ev-overview-meta"></small></div>
+      <div class="bd" id="ev-overview"><div class="empty">Select an evaluation run.</div></div>
+    </section>
+    <section class="blk" id="ev-detail-panel" aria-labelledby="ev-detail-heading">
+      <div class="hd" id="ev-detail-heading">Case details</div>
+      <div class="bd" id="ev-details"><div class="empty">Select a case to inspect the findings.</div></div>
+    </section>
+  </div>
+  <dialog id="eval-dialog">
+    <form class="ev-form" id="ev-form">
+      <h2>New evaluation run</h2>
+      <label>Label <input name="label" type="text" required maxlength="100" placeholder="Offline baseline"></label>
+      <fieldset><legend>Cases</legend><button id="ev-select-all" type="button">Select all</button><div id="ev-catalog"></div></fieldset>
+      <div class="ev-options">
+        <label>Repeats <input name="repeats" type="number" min="1" max="5" value="3" required></label>
+        <label>Extractor <select name="extractor"><option value="agent">Agent</option><option value="rules">Rules only</option></select></label>
+      </div>
+      <label>Model <input name="model" type="text" list="ev-models" value="scripted" maxlength="160"></label>
+      <datalist id="ev-models"><option value="scripted">Offline</option><option value="openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"></option></datalist>
+      <label>Fallbacks <input name="fallbacks" type="text" placeholder="provider:model, provider:model"></label>
+      <div class="ev-options">
+        <label><input name="plan" type="checkbox" checked> Plan</label><label><input name="self_review" type="checkbox" checked> Self-review</label>
+        <label><input name="audit" type="checkbox" checked> Audit</label><label><input name="verify" type="checkbox" checked> Verify</label>
+      </div>
+      <label><input name="simulate_reviewer" type="checkbox" checked> Simulate reviewer from gold</label>
+      <p class="kv" id="ev-form-status" role="status"></p>
+      <div class="ev-actions"><button class="run" type="submit">Start run</button><button id="ev-close-form" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="gold-dialog">
+    <form class="ev-form" id="gold-form">
+      <h2>Correct the gold label</h2>
+      <p id="gold-which" class="kv"></p>
+      <label>Expected verdict <select name="status"><option value="met">Met</option><option value="not_met">Not met</option><option value="needs_human">Needs human</option></select></label>
+      <label>Note <textarea name="note" maxlength="1500" rows="3"></textarea></label>
+      <pre id="gold-preview" aria-label="Proposed gold diff"></pre>
+      <p class="kv" id="gold-error" role="status"></p>
+      <div class="ev-actions"><button class="run" type="submit">Save correction</button><button id="gold-close" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+</main>
+<script>
+if (location.pathname === "/evaluations") {
+  (() => {
+    const state = { runs: [], run: null, pinned: new Set(), pair: null, pairedRuns: [], caseId: null,
+      details: null, selection: null, sort: "priority", direction: 1, change: "all", sequence: 0 };
+    const statuses = ["met", "not_met", "needs_human", "missing"];
+    const names = { met: "Met", not_met: "Not met", needs_human: "Needs human", missing: "Missing" };
+    const date = (value) => new Date(value).toLocaleString();
+    const rate = (value) => value == null ? "—" : `${(value * 100).toFixed(1)}%`;
+    const num = (value, digits = 0) => value == null ? "—" : Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
+    const usd = (value) => value == null ? "—" : `$${Number(value).toFixed(5)}`;
+    const outcome = (predicted) => statuses.includes(predicted?.status) ? predicted.status : "missing";
+    const chip = (value) => `<span>${esc(value)}</span>`;
+    const pill = (value, classes = "") => `<span class="pill ${esc(value)} ${classes}">${esc(names[value] ?? value)}</span>`;
+    const byId = (run, id) => run?.totals.cases?.find((entry) => entry.id === id);
+    const good = (value) => value != null && Number.isFinite(value);
+    const difference = (value, previous) => good(value) && good(previous) ? value - previous : null;
+    const url = (id, caseId) => `/evals/${id}/cases/${caseId}`;
+    async function api(path, options = {}) {
+      const response = await fetch(path, options);
+      const body = await response.json();
+      if (!response.ok) throw Error(body.error?.replaceAll("_", " ") ?? `HTTP ${response.status}`);
+      return body;
+    }
+    const send = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+    const metrics = [
+      { id: "critical", key: "critical_errors", label: "Critical errors", format: num, smaller: true,
+        note: "Gold not met → predicted met, plus gold met → predicted not met." },
+      { id: "rec", key: "recall", label: "Recall", format: rate, note: "Share of gold requirements extracted." },
+      { id: "prec", key: "precision", label: "Precision", format: rate, note: "Share of extracted requirements that match gold." },
+      { id: "human", key: "unnecessary_escalations", label: "Unnecessary escalations", format: num, smaller: true,
+        note: "Items sent to a reviewer despite having a clear gold verdict." },
+      { id: "stable", key: "consistency", label: "Consistency", format: rate, note: "Share of gold items with the same verdict in each scored repeat." },
+      { id: "ops", key: "avg_cost_usd", label: "Avg cost & time", format: usd, smaller: true,
+        note: "Average model cost and active processing time per scored trial." },
+      { id: "hub", key: "verdict_accuracy", label: "Verdict accuracy", format: rate, note: "Share of matched requirements with the correct verdict." },
+    ];
+    function changeText(delta, smaller, def = rate) {
+      if (!good(delta)) return "";
+      if (Math.abs(delta) < 1e-9) return '<span class="delta"> · 0</span>';
+      const improved = smaller ? delta < 0 : delta > 0;
+      return `<span class="delta ${improved ? "c-ok" : "c-bad"}"> · ${delta > 0 ? "▲" : "▼"} ${def(Math.abs(delta))}</span>`;
+    }
+    function board(run, other) {
+      const totals = run.totals, previous = other?.totals ?? run.previous?.totals;
+      return `<div class="ev-board">
+        <svg viewBox="0 0 300 220" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M48 36 H250 V111 H150 V200 M48 36 V111 H150 V36" fill="none" stroke="var(--pipe-out)" stroke-width="5"/>
+          <path d="M48 36 H250 V111 H150 V200 M48 36 V111 H150 V36" fill="none" stroke="var(--pipe-in)" stroke-width="2"/>
+        </svg>
+        ${metrics.map((m) => {
+          const value = totals[m.key], old = previous?.[m.key];
+          const delta = difference(value, old);
+          const timeDelta = difference(totals.avg_seconds, previous?.avg_seconds);
+          const shown = m.id === "ops" ? `${usd(value)} · ${num(totals.avg_seconds, 2)} s` : m.format(value);
+          const formatter = m.format === rate ? (d) => `${num(d * 100, 1)} pp` : m.format;
+          return `<button class="ev-tile ${m.id}" title="${esc(m.note)}" data-metric="${m.id}" data-run="${run.id}">
+            ${esc(m.label)}<b>${shown}</b>${changeText(delta, m.smaller, formatter)}
+            ${m.id === "ops" ? changeText(timeDelta, true, (d) => `${num(d, 2)} s`) : ""}</button>`;
+        }).join("")}</div>`;
+    }
+    function hero(run) {
+      const total = run.totals;
+      return `<div class="ev-hero">
+        <button data-metric="critical" data-run="${run.id}"><strong>${num(total.critical_errors)}</strong> critical errors</button>
+        <button data-pair="not_met:met" data-run="${run.id}">${num(total.dangerous_passes)} dangerous passes</button>
+        <button data-pair="met:not_met" data-run="${run.id}">${num(total.false_failures)} false failures</button>
+      </div>`;
+    }
+    function trends(run) {
+      const history = (run.history || []).slice().reverse();
+      if (!history.length) return "";
+      const timestamps = history.map((entry) => new Date(entry.created_at).getTime());
+      const span = timestamps.at(-1) - timestamps[0];
+      const series = metrics.flatMap((m) => m.id === "ops"
+        ? [{ ...m, label: "Avg cost" }, { ...m, label: "Avg time", key: "avg_seconds", format: (v) => `${num(v, 2)} s` }]
+        : [m]);
+      const cards = series.map((m) => {
+        const points = history.flatMap((entry, i) => good(entry.totals[m.key])
+          ? [{ x: span ? 4 + 68 * (timestamps[i] - timestamps[0]) / span : 38, y: entry.totals[m.key], date: date(entry.created_at) }] : []);
+        if (!points.length) return "";
+        const max = Math.max(...points.map(({ y }) => y)), min = Math.min(...points.map(({ y }) => y));
+        const y = (v) => max === min ? 13 : 22 - 17 * (v - min) / (max - min);
+        const pointsAttr = points.map((p) => `${p.x},${y(p.y)}`).join(" ");
+        return `<button class="ev-spark" data-metric="${m.id}" data-run="${run.id}" title="${esc(points.map((p) => `${p.date} · ${m.format(p.y)}`).join("\n"))}">
+          ${esc(m.label)}<svg viewBox="0 0 76 26" role="img" aria-label="${esc(m.label)} over time"><polyline points="${pointsAttr}" fill="none" stroke-width="1.5"/>
+          ${points.map((p) => `<circle cx="${p.x}" cy="${y(p.y)}" r="1.6" fill="currentColor"/>`).join("")}</svg></button>`;
+      }).join("");
+      return `<h3 class="ev-subhead">Trend · ${history.length} same-label runs</h3><div class="ev-trends">${cards}</div>`;
+    }
+    function matrix(run) {
+      return `<h3 class="ev-subhead">Confusion matrix · gold × predicted</h3>
+      <div class="ev-matrix"><span></span>${statuses.map((p) => `<b>${names[p]}</b>`).join("")}
+        ${statuses.map((g) => `<b>${names[g]}</b>${statuses.map((p) => {
+          const pair = `${g}:${p}`, n = run.totals.confusion?.[g]?.[p];
+          const selected = state.selection?.pair === pair;
+          return `<button data-pair="${pair}" data-run="${run.id}" class="${g === p ? "diag" : g === "not_met" && p === "met" ? "unsafe" : ""}"
+            aria-label="Gold ${names[g]}, predicted ${names[p]}: ${num(n)}" aria-pressed="${selected}">${num(n)}</button>`;
+        }).join("")}`).join("")}
+      </div>`;
+    }
+    function keepCase(c) {
+      const f = state.selection;
+      if (!f) return true;
+      if (f.pair) {
+        const [g, p] = f.pair.split(":");
+        return c.confusion[g][p] > 0;
+      }
+      if (f.metric === "critical") return c.critical_errors > 0;
+      if (f.metric === "human") return c.unnecessary_escalations > 0;
+      if (f.metric === "stable") return c.flaky.length > 0;
+      if (f.metric === "missed") return c.missed_escalations > 0;
+      return true;
+    }
+    function runRows() {
+      const current = state.run?.id;
+      $("#ev-compare").disabled = state.pinned.size !== 2;
+      $("#ev-runs").innerHTML = state.runs.length ? state.runs.map((r) => `<div class="ev-run">
+        <input type="checkbox" aria-label="Compare ${esc(r.label)}" data-pin="${r.id}" ${state.pinned.has(r.id) ? "checked" : ""}
+          ${state.pinned.size === 2 && !state.pinned.has(r.id) ? "disabled" : ""}>
+        <button class="ev-select-run" aria-current="${r.id === current}" data-open-run="${r.id}">
+          <span class="ev-run-label"><span class="ev-dot ${r.status}" title="${r.status}"></span>${esc(r.label)}</span>
+          <small class="kv">${esc(date(r.created_at))} · ${r.status}</small>
+          <span class="chips">${chip(r.config.extractor)}${chip(r.config.extractor === "rules" ? "No model" : r.config.model)}</span>
+          <small class="kv">${r.config.cases.length} cases × ${r.config.repeats} · ${r.totals.completed ?? 0}/${r.totals.trial_count ?? 0} done${r.totals.failed ? ` · ${r.totals.failed} failed` : ""}</small>
+          <span class="ev-kpis"><b class="${r.totals.critical_errors > 0 ? "ev-critical" : ""}">${num(r.totals.critical_errors)} critical</b>
+            <span>${rate(r.totals.verdict_accuracy)} accuracy</span></span>
+        </button></div>`).join("") : '<div class="empty">No runs yet. Start one with + New run.</div>';
+    }
+
+    const countRange = (row) => ["met", "not_met", "needs_human"].map((s) => {
+      const r = row.got?.[s];
+      return r?.mean == null ? "—" : `${num(r.mean, 1)} [${r.min}–${r.max}]`;
+    }).join(" / ");
+    const countOrder = ["met", "not_met", "needs_human"];
+    const caseColumns = [
+      ["id", "Case / tags", (r) => r.id], ["gold", "Gold", (r) => r.expected_counts.not_met],
+      ["got", "Mean [range]", (r) => r.got.not_met.mean ?? -1], ["recall", "Recall", (r) => r.recall ?? -1],
+      ["accuracy", "Verdict", (r) => r.verdict_accuracy ?? -1], ["critical", "Critical ⇅", (r) => r.critical_errors],
+      ["consistency", "Consistency", (r) => r.consistency ?? -1], ["ops", "Calls / tokens / s / USD", (r) => r.seconds ?? -1],
+      ["status", "Status", (r) => ["fail", "flaky", "running", "pass"].indexOf(r.status)],
+    ];
+    function casesTable(run) {
+      const all = run.totals.cases || [], data = all.filter(keepCase);
+      const selected = caseColumns.find(([key]) => key === state.sort);
+      const order = (a, b) => {
+        if (!selected) return Number(a.status === "pass") - Number(b.status === "pass")
+          || b.dangerous_passes - a.dangerous_passes || b.critical_errors - a.critical_errors || a.id.localeCompare(b.id);
+        const av = selected[2](a), bv = selected[2](b);
+        return state.direction * (typeof av === "number" ? av - bv : String(av).localeCompare(String(bv)));
+      };
+      data.sort(order);
+      let filterLabel = "";
+      if (state.selection?.pair) filterLabel = state.selection.pair.split(":").map((s) => names[s]).join(" → ");
+      else if (state.selection?.metric) filterLabel = metrics.find((m) => m.id === state.selection.metric)?.label;
+      return `<div class="ev-toolbar"><h3 class="ev-subhead">Cases · ${data.length}/${run.config.cases.length}</h3>
+        ${filterLabel ? `<button data-clear-filter>${esc(filterLabel)} ×</button>` : ""}</div>
+        ${data.length ? `<div class="ev-table"><table>
+          <caption class="kv">Counts shown as met / not met / needs human</caption>
+          <thead><tr>${caseColumns.map(([id, label]) => `<th scope="col" aria-sort="${state.sort === id ?
+            state.direction === 1 ? "ascending" : "descending" : "none"}"><button data-sort="${id}">${label}</button></th>`).join("")}</tr></thead>
+          <tbody>${data.map((r) => {
+            const link = (v, cls = "") => `<button class="ev-case-link ${cls}" data-case="${r.id}">${v}</button>`;
+            return `<tr><th scope="row">${link(esc(r.id))}<small class="kv">${esc(r.tags.join(", "))}</small></th>
+              <td>${link(countOrder.map((s) => r.expected_counts[s]).join(" / "))}</td><td>${link(countRange(r))}</td>
+              <td>${link(rate(r.recall))}</td><td>${link(rate(r.verdict_accuracy))}</td>
+              <td>${link(`${r.critical_errors} · ${r.dangerous_passes} dangerous`, "ev-critical")}</td>
+              <td>${link(rate(r.consistency))}</td><td>${link(`${num(r.calls)} / ${num(r.tokens)} / ${num(r.seconds, 2)} / ${usd(r.cost_usd)}`)}</td>
+              <td>${link(pill(r.status, "ev-state"))}</td></tr>`;
+          }).join("")}</tbody></table></div>` : '<div class="empty">No scored cases match this view.</div>'}`;
+    }
+
+    function compareTable(left, right) {
+      const ids = [...new Set([...(left.totals.cases || []).map((r) => r.id), ...(right.totals.cases || []).map((r) => r.id)])];
+      const loss = (r) => (r.counts.gold - (r.counts.correct ?? 0) + r.counts.extracted - r.counts.matched)
+        / Math.max(1, r.counts.gold);
+      const rows = ids.map((id) => {
+        const a = byId(left, id), b = byId(right, id);
+        const change = a && b ? (loss(a) > loss(b) ? "fixed" : loss(a) < loss(b) ? "broke" :
+          JSON.stringify(a.verdicts) === JSON.stringify(b.verdicts) ? "unchanged" : "changed") : "different cases";
+        return { id, a, b, change };
+      }).filter((r) => state.change === "all" || r.change === state.change);
+      return `<div class="ev-toolbar"><h3 class="ev-subhead">Case comparison</h3><label>Changed <select id="ev-change">
+        ${["all", "fixed", "broke", "unchanged", "changed"].map((v) => `<option ${state.change === v ? "selected" : ""}>${v}</option>`).join("")}
+        </select></label></div>
+      <div class="ev-table"><table><thead><tr><th>Case</th><th>A verdict</th><th>B verdict</th><th>A → B critical</th><th>Change</th></tr></thead>
+        <tbody>${rows.map(({ id, a, b, change }) => `<tr><td><button class="ev-case-link" data-case="${id}">${esc(id)}</button></td>
+          <td><button class="ev-case-link" data-case="${id}">${rate(a?.verdict_accuracy)}</button></td>
+          <td><button class="ev-case-link" data-case="${id}">${rate(b?.verdict_accuracy)}</button></td>
+          <td><button class="ev-case-link ev-critical" data-case="${id}">${num(a?.critical_errors)} → ${num(b?.critical_errors)}</button></td>
+          <td>${change}</td></tr>`).join("")}</tbody>
+      </table></div>${rows.length ? "" : '<div class="empty">No cases match this filter.</div>'}`;
+    }
+
+    function renderOverview() {
+      const run = state.run, element = $("#ev-overview");
+      if (!run) return;
+      $("#ev-overview-meta").textContent = `${run.label} · ${run.status}`;
+      if (state.pairedRuns.length === 2) {
+        const [a, b] = state.pairedRuns;
+        element.innerHTML = `<div class="ev-toolbar"><strong>A vs B</strong><button data-exit-compare>Back to run</button></div>
+          <div class="ev-toolbar kv"><span>Verdict change ${changeText(difference(b.totals.verdict_accuracy, a.totals.verdict_accuracy), false, (n) => `${num(n * 100, 1)} pp`)}</span>
+            <span>Critical change ${changeText(difference(b.totals.critical_errors, a.totals.critical_errors), true, num)}</span></div>
+          <div class="ev-dual"><div><h3 class="ev-subhead">A · ${esc(a.label)}</h3>${hero(a)}${board(a)}</div>
+            <div><h3 class="ev-subhead">B · ${esc(b.label)}</h3>${hero(b)}${board(b, a)}</div></div>${compareTable(a, b)}`;
+      } else {
+        const t = run.totals;
+        element.innerHTML = `${hero(run)}${board(run)}${trends(run)}${matrix(run)}
+          <div class="ev-actions">
+            <button data-metric="rec" data-run="${run.id}" title="Harmonic mean of recall and precision">F1 ${rate(t.f1)}</button>
+            <button data-metric="rec" data-run="${run.id}">Line ${rate(t.field_accuracy?.line)} · amount ${rate(t.field_accuracy?.amount)} · basis ${rate(t.field_accuracy?.basis)}</button>
+            <button data-metric="human" data-run="${run.id}">Routed ${rate(t.routing_rate)} · unnecessary ${rate(t.unnecessary_rate)}</button>
+            <button data-metric="missed" data-run="${run.id}">${num(t.missed_escalations)} missed escalations</button>
+            <button data-metric="ops" data-run="${run.id}">${rate(t.fallback_rate)} rules fallback</button>
+            <button data-metric="ops" data-run="${run.id}">${num(t.repetition_stops)} repetition stops · ${num(t.rejections)} rejections</button>
+            <button data-metric="ops" data-run="${run.id}">${num(t.audit_additions)} audit additions · ${num(t.verify_concerns)} verify concerns</button>
+          </div>${casesTable(run)}`;
+      }
+    }
+    const priority = { dangerous: 0, wrong: 1, missing: 2, extra: 3, flaky: 4, correct: 5 };
+    const captions = { dangerous: "✗ Dangerous pass", wrong: "✗ Wrong verdict", missing: "⚠ Missing",
+      extra: "+ Extra", flaky: "≈ Flaky", correct: "✓ Correct" };
+    function includeItem(item, trials) {
+      const filter = state.selection;
+      if (!filter) return true;
+      if (filter.pair) {
+        const [g, p] = filter.pair.split(":");
+        return g === item.gold.status && trials.some((t) => t.metrics && outcome(item.pred[t.repeat]) === p);
+      }
+      if (filter.metric === "critical") return item.group === "dangerous"
+        || (item.gold.status === "met" && Object.values(item.pred).some((p) => p?.status === "not_met"));
+      if (filter.metric === "human") return item.gold.status !== "needs_human"
+        && Object.values(item.pred).some((p) => p?.automated_status === "needs_human");
+      if (filter.metric === "missed") return item.gold.status === "needs_human"
+        && Object.values(item.pred).some((p) => ["met", "not_met"].includes(p?.automated_status));
+      if (filter.metric === "stable") return item.flaky;
+      return true;
+    }
+    function itemTitle(item) {
+      const v = item.value || {};
+      const attrs = [v.amount != null ? `$${num(v.amount)}` : "", v.basis, v.min_rating, v.min_size,
+        v.no_rrg ? "no risk retention groups" : v.state, v.days != null ? `${v.days} days` : "", v.description];
+      return [item.line === "any" ? "" : item.line, item.kind, ...attrs].filter(Boolean).join(" · ").replaceAll("_", " ");
+    }
+    function repeatLink(trial, label) {
+      return trial.review_id ? `<a href="/#${trial.review_id}" target="_blank" rel="noopener">${esc(label)}</a>` : esc(label);
+    }
+    function regressBtn(trial) {
+      if (!trial.metrics) return "";
+      if (trial.regression_path) return `<small class="kv">Saved ${esc(trial.regression_path)}</small>`;
+      const waiting = trial.regression_requested && !trial.regression_error;
+      return `<button data-regression="${trial.repeat}" ${waiting ? "disabled" : ""}>${waiting ? "Saving…" : "Save as regression test"}</button>
+        ${trial.regression_error ? `<small class="c-bad">${esc(trial.regression_error)}</small>` : ""}`;
+    }
+    function caseDetail(data) {
+      const { gold, repeats } = data;
+      const rows = gold.expected.map((g) => {
+        const pred = Object.fromEntries(repeats.map((t) => [t.repeat,
+          t.diff?.items.find(({ gold }) => gold.id === g.id)?.predicted]));
+        const known = repeats.filter((t) => t.metrics).map((t) => outcome(pred[t.repeat]));
+        const flaky = new Set(known).size > 1;
+        const group = g.status === "not_met" && known.includes("met") ? "dangerous"
+          : known.length && known.every((s) => s === "missing") ? "missing" : flaky ? "flaky"
+            : known.some((s) => s !== g.status) ? "wrong" : "correct";
+        return { gold: g, pred, group, flaky, known: known.length };
+      }).filter((item) => includeItem(item, repeats));
+      rows.sort((a, b) => priority[a.group] - priority[b.group]);
+      let extras = repeats.flatMap((t) => (t.diff?.extra || []).map((p) => ({ p, t })));
+      if (state.selection) {
+        const pair = state.selection.pair?.split(":");
+        extras = extras.filter(({ p }) => pair ? pair[0] === "missing" && pair[1] === outcome(p)
+          : state.selection.metric === "human" ? p.automated_status === "needs_human"
+            : ["rec", "prec", "hub", "ops"].includes(state.selection.metric));
+      }
+      const details = (item) => {
+        const { gold: g, pred, group, flaky, known } = item;
+        const className = group === "dangerous" ? "wrong" : group;
+        const snippets = repeats.map((t) => {
+          const p = pred[t.repeat];
+          return `<div class="ev-repeat"><b>${repeatLink(t, `Repeat ${t.repeat}`)}</b> ·
+            ${t.metrics ? pill(outcome(p)) : pill(t.error ? "failed" : "pending", "ev-state")}
+            ${p ? `<code>${esc(p.rule)}</code><q>${esc(p.quote)}</q><p>${esc(p.reason)}</p>` : ""}
+            ${t.error ? `<p class="c-bad">${esc(t.error)}</p>` : ""}
+            <div class="ev-actions">${regressBtn(t)}</div></div>`;
+        }).join("");
+        return `<details class="ev-find ${className}" ${["dangerous", "wrong", "missing", "flaky"].includes(group) ? "open" : ""}>
+          <summary>${known ? captions[group] : "Pending"} · ${esc(itemTitle(g))} ${flaky && group !== "flaky" ? "≈" : ""}</summary>
+          <div>Gold ${pill(g.status)} <code>${esc(g.rule_family)}</code> →
+            ${repeats.map((t) => t.metrics ? pill(outcome(pred[t.repeat])) : pill("pending", "ev-state")).join("")}</div>
+          <small class="kv">${esc(g.anchor)}</small><q>${esc(g.quote)}</q>
+          ${g.note ? `<p>${esc(g.note)}</p>` : ""}
+          ${snippets}<div class="ev-actions"><button data-edit-gold="${esc(g.id)}">Correct the gold</button></div>
+          </details>`;
+      };
+      const hasErrors = rows.some((item) => priority[item.group] < priority.extra);
+      return `<h3 class="ev-subhead">${esc(gold.id)}</h3><div class="kv">${esc(gold.contract)} · ${esc(gold.policy)}</div>
+        <ul class="ev-review-links">${repeats.map((t) => `<li>${repeatLink(t, `Open review · repeat ${t.repeat}`)}
+          <small class="kv">${esc(t.review_status || "queued")}</small>
+          ${t.metrics ? `<small class="kv">${num(t.metrics.calls)} calls · ${num(t.metrics.tokens)} tokens · ${num(t.metrics.seconds, 2)} s · ${usd(t.metrics.cost_usd)}</small>` : ""}
+          ${t.error ? `<p class="c-bad">${esc(t.error)}</p>` : ""}</li>`).join("")}</ul>
+        ${rows.filter((r) => priority[r.group] < priority.extra).map(details).join("")}
+        ${extras.map(({ p, t }) => `<details class="ev-find" ${hasErrors ? "" : "open"}><summary>+ Extra · ${esc(itemTitle(p))}</summary>
+          ${repeatLink(t, `Repeat ${t.repeat}`)} ${pill(outcome(p))} <code>${esc(p.rule)}</code><q>${esc(p.quote)}</q>
+          <p>${esc(p.reason)}</p><div class="ev-actions">${regressBtn(t)}</div></details>`).join("")}
+        ${rows.filter((r) => priority[r.group] > priority.extra).map(details).join("")}
+        ${rows.length || extras.length ? "" : '<div class="empty">No findings match the selected metric.</div>'}`;
+    }
+    function compareDetails(a, b) {
+      if (!a || !b) return '<div class="empty">This case was scored in only one of the selected runs.</div>';
+      const display = (items) => items.map(({ t, p }) => `<div>${repeatLink(t, `Repeat ${t.repeat}`)}
+        ${pill(outcome(p))} ${p ? `<code>${esc(p.rule)}</code>` : ""}</div>`).join("");
+      const summary = (items) => JSON.stringify([...new Set(items.map(({ p }) => outcome(p)))].sort());
+      const rows = [...new Map([...a.gold.expected, ...b.gold.expected].map((g) => [g.id, g])).values()].map((g) => {
+        const group = (d) => d.repeats.filter((t) => t.metrics)
+          .map((t) => ({ t, p: t.diff.items.find((row) => row.gold.id === g.id)?.predicted }));
+        const left = group(a), right = group(b);
+        if (summary(left) === summary(right)) return "";
+        return `<details class="ev-find wrong" open><summary>${esc(itemTitle(g))}</summary><q>${esc(g.quote)}</q>
+          <div class="ev-dual"><div><b>A</b>${display(left)}</div><div><b>B</b>${display(right)}</div></div></details>`;
+      }).join("");
+      return `<h3 class="ev-subhead">${esc(a.gold.id)} · changed verdicts</h3>
+        ${rows || '<div class="empty">The verdicts for this case agree across the selected runs.</div>'}`;
+    }
+    function renderDetails() {
+      const t = $("#ev-details");
+      if (!state.caseId) { t.innerHTML = '<div class="empty">Select a case to inspect the findings.</div>'; return; }
+      if (!state.details) { t.textContent = "Loading case…"; return; }
+      t.innerHTML = Array.isArray(state.details) ? compareDetails(...state.details) : caseDetail(state.details);
+    }
+    async function refresh() {
+      const ticket = ++state.sequence;
+      const runs = await api("/evals");
+      if (ticket !== state.sequence) return;
+      state.runs = runs;
+      if (!runs.length) { runRows(); return; }
+      const linked = location.hash.slice(1);
+      const selected = state.run?.id ?? (runs.some((r) => r.id === linked) ? linked : runs[0].id);
+      const [run, compared] = await Promise.all([api(`/evals/${selected}`),
+        Promise.all((state.pair || []).map((id) => api(`/evals/${id}`)))]);
+      if (ticket !== state.sequence) return;
+      state.run = run;
+      state.pairedRuns = compared;
+      runRows();
+      renderOverview();
+      if (!state.caseId) return;
+      const caseId = state.caseId;
+      const details = compared.length
+        ? await Promise.all(compared.map((r) => r.config.cases.includes(caseId) ? api(url(r.id, caseId)) : null))
+        : await api(url(selected, caseId));
+      if (ticket !== state.sequence) return;
+      state.details = details;
+      renderDetails();
+    }
+    const reload = () => refresh().catch((err) => { $("#ev-status").textContent = err.message; });
+    async function open(id) {
+      state.run = state.runs.find((r) => r.id === id) || { id };
+      state.pair = null;
+      state.pairedRuns = [];
+      state.caseId = null;
+      state.details = null;
+      state.selection = null;
+      renderDetails();
+      await reload();
+    }
+    function openCase(id) {
+      state.caseId = id;
+      state.details = null;
+      renderDetails();
+      return reload();
+    }
+    function selectFilter(runId, selection) {
+      if (state.pair) {
+        state.pair = null;
+        state.pairedRuns = [];
+        state.run = state.runs.find((r) => r.id === runId) || state.run;
+      }
+      state.selection = selection;
+      renderOverview();
+      const eligible = state.run.totals?.cases?.filter(keepCase) || [];
+      if (eligible.length) openCase(eligible[0].id);
+      else { state.caseId = null; state.details = null; renderDetails(); }
+    }
+    $("#ev-runs").addEventListener("change", (e) => {
+      const { pin } = e.target.dataset;
+      if (!pin) return;
+      if (e.target.checked) state.pinned.add(pin);
+      else state.pinned.delete(pin);
+      runRows();
+    });
+    $("#ev-runs").addEventListener("click", (e) => {
+      const id = e.target.closest("[data-open-run]")?.dataset.openRun;
+      if (id) open(id);
+    });
+    $("#ev-compare").addEventListener("click", () => {
+      if (state.pinned.size !== 2) return;
+      state.pair = [...state.pinned]; state.caseId = null; state.selection = null; state.details = null;
+      renderDetails();
+      reload();
+    });
+    $("#ev-overview").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const { sort, case: id, metric, pair, run } = b.dataset;
+      if (id) openCase(id);
+      else if (sort) {
+        state.direction = state.sort === sort ? -state.direction : 1;
+        state.sort = sort;
+        renderOverview();
+      } else if (metric || pair) selectFilter(run, pair ? { pair } : { metric });
+      else if ("clearFilter" in b.dataset) { state.selection = null; renderOverview(); renderDetails(); }
+      else if ("exitCompare" in b.dataset) open(state.run.id);
+    });
+    $("#ev-overview").addEventListener("change", (e) => {
+      if (e.target.id === "ev-change") { state.change = e.target.value; renderOverview(); }
+    });
+    $("#ev-details").addEventListener("click", async (e) => {
+      const b = e.target.closest("button");
+      if (!b || !state.details || Array.isArray(state.details)) return;
+      if (b.dataset.regression) {
+        b.disabled = true;
+        try {
+          await api(`${url(state.run.id, state.caseId)}/regressions/${b.dataset.regression}`, send("POST", {}));
+          await reload();
+        } catch (err) { $("#ev-status").textContent = err.message; b.disabled = false; }
+      }
+      if (b.dataset.editGold) showCorrection(b.dataset.editGold);
+    });
+
+    $("#ev-new").addEventListener("click", async () => {
+      const dialog = $("#eval-dialog");
+      $("#ev-form-status").textContent = "Loading cases…";
+      dialog.showModal();
+      try {
+        const entries = await api("/evals/cases");
+        $("#ev-catalog").innerHTML = entries.map((c) => `<label><input type="checkbox" name="case" value="${esc(c.id)}"
+          ${c.baseline ? "checked" : ""}> ${esc(c.id)} <small class="kv">${esc(c.tags.join(", "))}</small></label>`).join("");
+        $("#ev-form-status").textContent = "";
+      } catch (err) { $("#ev-form-status").textContent = err.message; }
+    });
+    $("#ev-close-form").addEventListener("click", () => $("#eval-dialog").close());
+    $("#ev-select-all").addEventListener("click", () => {
+      const boxes = [...$("#ev-catalog").querySelectorAll("input")];
+      const check = !boxes.every((b) => b.checked);
+      boxes.forEach((b) => { b.checked = check; });
+    });
+    $("#ev-form").elements.extractor.addEventListener("change", (e) => {
+      const disabled = e.target.value === "rules";
+      for (const name of ["model", "fallbacks", "plan", "self_review", "audit", "verify"]) {
+        $("#ev-form").elements[name].disabled = disabled;
+      }
+    });
+    $("#ev-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget, data = new FormData(form), submit = form.querySelector("button[type='submit']");
+      const cases = data.getAll("case");
+      if (!cases.length) { $("#ev-form-status").textContent = "Choose at least one case."; return; }
+      const payload = { label: data.get("label"), cases, repeats: Number(data.get("repeats")), extractor: data.get("extractor"),
+        model: (data.get("model") || "scripted").trim(), fallbacks: (data.get("fallbacks") || "").split(",").map((s) => s.trim()).filter(Boolean) };
+      for (const key of ["plan", "self_review", "audit", "verify", "simulate_reviewer"]) payload[key] = data.has(key);
+      submit.disabled = true;
+      try {
+        const run = await api("/evals", send("POST", payload));
+        $("#eval-dialog").close();
+        await open(run.id);
+      } catch (err) { $("#ev-form-status").textContent = err.message; }
+      finally { submit.disabled = false; }
+    });
+
+    let correction;
+    function showCorrection(key) {
+      const form = $("#gold-form"), gold = state.details.current?.expected.find((item) => item.id === key);
+      if (!gold) { $("#ev-status").textContent = "This gold label no longer exists."; return; }
+      correction = { gold, runId: state.run.id, caseId: state.caseId };
+      $("#gold-which").textContent = itemTitle(gold);
+      form.elements.status.value = gold.status;
+      form.elements.note.value = gold.note;
+      $("#gold-error").textContent = "";
+      showDiff();
+      $("#gold-dialog").showModal();
+    }
+    function showDiff() {
+      if (!correction) return;
+      const { gold } = correction, form = $("#gold-form");
+      $("#gold-preview").textContent = `− ${gold.status} · ${gold.note || "(empty note)"}\n+ ${form.elements.status.value} · ${form.elements.note.value || "(empty note)"}`;
+    }
+    $("#gold-close").addEventListener("click", () => $("#gold-dialog").close());
+    $("#gold-form").addEventListener("input", showDiff);
+    $("#gold-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const { gold, runId, caseId } = correction, data = new FormData(e.currentTarget);
+      const submit = e.currentTarget.querySelector("button[type='submit']");
+      submit.disabled = true;
+      try {
+        await api(`${url(runId, caseId)}/gold/${encodeURIComponent(gold.id)}`, send("PATCH", {
+          base_status: gold.status, base_note: gold.note, status: data.get("status"), note: data.get("note"),
+        }));
+        $("#gold-dialog").close();
+        $("#ev-status").textContent = "Gold correction saved for future runs.";
+        await reload();
+      } catch (err) { $("#gold-error").textContent = err.message; }
+      finally { submit.disabled = false; }
+    });
+
+    $("#evaluation").hidden = false;
+    const stream = new EventSource("/evals/stream");
+    stream.addEventListener("change", reload);
+    stream.onerror = () => { $("#ev-status").textContent = "Live updates reconnecting…"; };
+    stream.onopen = () => { $("#ev-status").textContent = ""; };
+    reload();
+  })();
+}
 </script>
 </body>
 </html>

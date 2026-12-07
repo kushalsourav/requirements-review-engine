@@ -17,7 +17,7 @@ export const ENDORSEMENTS = [
   "primary_noncontributory",
 ] as const;
 
-// The policy arrives structured: Corgi already holds its own policies in its system,
+// The policy arrives structured when it comes from an existing policy system,
 // so only the client contract needs AI extraction.
 export const PolicySchema = z.object({
   policy_number: z.string().min(1),

@@ -273,7 +273,7 @@ def main() -> None:
     failures = 0
     with session as conn:
         if conn:
-            conn.execute("SELECT 1 FROM eval_runs LIMIT 0")
+            conn.execute("SELECT 1 FROM eval_trials_legacy LIMIT 0")
         for name in names:
             for case_id in case_ids:
                 for trial in range(1, args.repeat + 1):
@@ -285,7 +285,7 @@ def main() -> None:
                         metrics, details = None, {"error": f"{type(exc).__name__}: {str(exc)[:250]}"}
                     if conn:
                         config = {**profile, "challenge_reviewer": args.challenge_reviewer}
-                        conn.execute("""INSERT INTO eval_runs
+                        conn.execute("""INSERT INTO eval_trials_legacy
                             (batch_id, case_id, profile, trial, engine_version, gold_version, configuration, metrics, details)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                      (batch, case_id, name, trial, ENGINE_VERSION, gold_version, Jsonb(config),

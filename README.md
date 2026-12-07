@@ -149,29 +149,44 @@ Tests: `cd worker && pip install -r requirements.txt && pytest -q`
 
 ## Evaluations
 
-Open **Evaluations** from the main UI. The dashboard reads trial batches from Postgres and lets you inspect each trial’s extracted requirements, field differences, and decisions.
+Open **Evaluation** in the app header. The same page contains the runs list, a scorecard and confusion matrix, sortable case results, and a detail panel with links to each recorded review. Select two runs to compare case and verdict changes. The worker runs each trial through the standard review queue, and the page receives progress over SSE.
 
-The gold set lives in `evals/gold.json`. It covers both policies for the MSA, lease, and DPA and adds five synthetic contracts for schedules, cross-references, formula limits, named states, and per-project aggregates. The DPA labels assume that the personal-data condition applies. The lease uses the policy’s general admitted status because the clause does not name a state.
-
-Run the offline baseline, three trials per case:
+### Start offline
 
 ```sh
-docker compose exec worker python -m reviewer.evaluate
+docker compose up -d --build
+docker compose exec worker python -m reviewer.eval --label "Offline gold baseline" \
+  --cases baseline --repeats 3 --model scripted --simulate-reviewer
+docker compose exec worker python -m reviewer.eval --label "Rules baseline" \
+  --cases baseline --repeats 3 --extractor rules --simulate-reviewer
 ```
 
-Compare profiles within a batch. Profile definitions use the worker’s provider credentials and explicitly identify the model. Select only profiles you intend to call.
+`baseline` selects the six MSA, lease, and DPA pairs. `all` includes the five harder cases. Use comma-separated IDs, such as `msa_rrg,lease_admitted`, to select a subset. The offline agent plays fixed, grounded tool calls and uses synthetic token usage. It exercises the pipeline and the UI.
+
+### Compare live models and feature switches
+
+Set the chosen provider key in `.env` and recreate the workers so they see it. Use the provider and model ID as `provider:model`. The Model field in the browser uses the same syntax.
 
 ```sh
-docker compose exec worker python -m reviewer.evaluate --profiles /evals/profiles.example.json \
-  --profile rules --profile nemotron --profile nemotron-no-audit \
-  --profile nemotron-no-verify --case lease-admitted --repeat 3 --challenge-reviewer
+docker compose exec worker python -m reviewer.eval --label "Nemotron baseline" \
+  --cases baseline --repeats 3 --simulate-reviewer \
+  --model openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+
+docker compose exec worker python -m reviewer.eval --label "Nemotron without audit" \
+  --cases baseline --repeats 3 --simulate-reviewer --no-audit \
+  --model openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+
+docker compose exec worker python -m reviewer.eval --label "Gemini baseline" \
+  --cases baseline --repeats 3 --simulate-reviewer --model "gemini:$GEMINI_MODEL_ID"
 ```
 
-The example file includes Gemini and paid OpenAI profiles as well as the planning and self-review ablations. Use `--dry-run` to run without saving results. To use a different gold set or profile file, mount it in the worker and pass its path with `--gold` or `--profiles`.
+Set `GEMINI_MODEL_ID` to the model you want to compare. `--fallbacks` takes comma-separated provider/model entries. Switch planning, self-review, and verification with `--no-plan`, `--no-self-review`, and `--no-verify`. Omit `--simulate-reviewer` to score the findings at a human pause and leave the linked review available for manual answers. `--enqueue` returns once the run is queued.
 
-A trial scores the first automated verdict and review routing against the gold labels. It also reports the final verdict after simulated gold answers. With `--challenge-reviewer`, the runner injects one incorrect answer in an eligible first round and measures whether verify flags it with the right correction. Report generation is off in the example profiles. Set `"report": true` to include that model call in the resource totals. Unreported token usage and pricing appear as missing values.
+### Gold labels and regression fixtures
 
-For recorded reviews, run `python -m reviewer.replay REVIEW_ID --save tests/fixtures/replays/CASE.json` from the host worker environment or a worker container with the fixtures directory mounted. Pytest automatically discovers the saved JSON fixtures. Replays use the recorded extraction messages, grounded audit additions, and available reviewer answers. Save only runs whose contents are suitable for the test repository.
+Gold files live in `samples/gold/`. Evaluation runs keep a snapshot of their labels so a correction affects future runs. The drill-down previews changes before **Correct the gold** writes the case file. **Save as regression test** exports a linked trial through the replay workflow to `worker/tests/fixtures/replays/`. Pytest discovers those JSON files.
+
+The DPA cases assume the personal-data condition applies. The lease checks general admitted status because it does not name a state. Verdict accuracy uses exact requirement matches. The matrix counts missed and extra requirements, and the scorecard highlights incorrect passes before false failures. Routing uses the automated gate before a reviewer answers.
 
 ## Status
 

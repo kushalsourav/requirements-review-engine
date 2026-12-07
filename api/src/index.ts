@@ -3,6 +3,7 @@ import { logger } from "hono/logger";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { sql } from "./db/client";
+import { evalRunRoutes } from "./routes/eval-runs";
 import { evaluationRoutes } from "./routes/evaluations";
 import { reviewRoutes } from "./routes/reviews";
 
@@ -17,8 +18,9 @@ const SAMPLES_DIR = process.env.SAMPLES_DIR ?? join(import.meta.dir, "../../samp
 // Demo UI: input → live backend pipeline → findings
 app.get("/", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 
-app.get("/evaluations", (c) => c.html(readFileSync(join(PUBLIC_DIR, "evaluations.html"), "utf8")));
+app.get("/evaluations", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 app.route("/api/evaluations", evaluationRoutes);
+app.route("/evals", evalRunRoutes);
 
 app.get("/health", async (c) => {
   await sql`select 1`;
@@ -35,6 +37,11 @@ app.get("/api", (c) =>
       "GET /samples",
       "GET /samples/:file",
       "GET /health",
+      "POST /evals",
+      "GET /evals",
+      "GET /evals/stream",
+      "GET /evals/:id",
+      "GET /evals/:id/cases/:case_id",
       "GET /api/evaluations/batches",
       "GET /api/evaluations/batches/:id",
       "GET /api/evaluations/trials/:id",

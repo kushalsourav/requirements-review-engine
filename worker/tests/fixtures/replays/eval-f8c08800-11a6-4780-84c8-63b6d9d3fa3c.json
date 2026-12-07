@@ -1,0 +1,329 @@
+{
+ "note": "review f8c08800-11a6-4780-84c8-63b6d9d3fa3c, attempt 1, status needs_human",
+ "contract_text": "12. Insurance\n\n12.1 Supplier shall procure and maintain the insurance set out in Schedule 4 for the duration of this Agreement and for three years after it ends.\n\n12.2 Where Supplier processes Customer Personal Data, the cyber liability limit in Schedule 4 shall be increased to the greater of $5,000,000 or two times the annual fees.\n\nSchedule 4 - Minimum Insurance\n\nProfessional / Technology E&O: USD 2M each claim / USD 2M annual aggregate\n\nCommercial General Liability: USD 1M each occurrence / USD 2M aggregate\n\nCyber & Privacy Liability: USD 3M each claim\n\nAll insurers must hold an AM Best financial strength rating of at least A. Certificates naming Customer as additional insured on the CGL policy shall be delivered before the Effective Date.\n",
+ "policy": {
+  "carrier": {
+   "name": "Example Admitted Insurance Company",
+   "admitted": true,
+   "am_best_size": "VIII",
+   "am_best_rating": "A-",
+   "admitted_states": [
+    "NY",
+    "NJ",
+    "CT",
+    "PA",
+    "CA",
+    "TX",
+    "IL",
+    "MA"
+   ]
+  },
+  "coverages": [
+   {
+    "form": "CGL-01",
+    "line": "general_liability",
+    "aggregate": 2000000,
+    "endorsements": [
+     "additional_insured",
+     "primary_noncontributory"
+    ],
+    "per_occurrence": 1000000
+   },
+   {
+    "form": "TEO-03",
+    "line": "tech_eo",
+    "aggregate": 3000000,
+    "endorsements": [],
+    "per_occurrence": 3000000
+   },
+   {
+    "form": "CYB-02",
+    "line": "cyber",
+    "aggregate": 2000000,
+    "endorsements": [],
+    "per_occurrence": 2000000
+   }
+  ],
+  "policy_number": "CIC-2026-118034",
+  "notice_of_cancellation_days": 30
+ },
+ "responses": [
+  {
+   "data": {
+    "id": "msg_122ea6ec96",
+    "name": "review_agent",
+    "type": "ai",
+    "content": "Review the listed insurance clauses and their evidence.",
+    "tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1400,
+     "total_tokens": 1620,
+     "output_tokens": 220
+    },
+    "additional_kwargs": {},
+    "response_metadata": {},
+    "invalid_tool_calls": []
+   },
+   "type": "ai"
+  },
+  {
+   "data": {
+    "id": "msg_39d53d5844",
+    "name": "review_agent",
+    "type": "ai",
+    "content": "Record the fixture obligations.",
+    "tool_calls": [
+     {
+      "id": "call_2",
+      "args": {
+       "items": [
+        {
+         "kind": "other",
+         "line": "any",
+         "quote": "for three years after it ends",
+         "anchor": "Section 12.1",
+         "description": "for three years after it ends"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "cyber",
+         "basis": "per_claim",
+         "quote": "the cyber liability limit in Schedule 4 shall be increased to the greater of $5,000,000 or two times the annual fees",
+         "amount": 5000000,
+         "anchor": "Section 12.2"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "tech_eo",
+         "basis": "per_claim",
+         "quote": "USD 2M each claim",
+         "amount": 2000000,
+         "anchor": "Paragraph 5"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "tech_eo",
+         "basis": "aggregate",
+         "quote": "USD 2M annual aggregate",
+         "amount": 2000000,
+         "anchor": "Paragraph 5"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "general_liability",
+         "basis": "per_occurrence",
+         "quote": "USD 1M each occurrence",
+         "amount": 1000000,
+         "anchor": "Paragraph 6"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "general_liability",
+         "basis": "aggregate",
+         "quote": "USD 2M aggregate",
+         "amount": 2000000,
+         "anchor": "Paragraph 6"
+        },
+        {
+         "kind": "coverage_limit",
+         "line": "cyber",
+         "basis": "per_claim",
+         "quote": "USD 3M each claim",
+         "amount": 3000000,
+         "anchor": "Paragraph 7"
+        },
+        {
+         "kind": "carrier_rating",
+         "line": "any",
+         "quote": "AM Best financial strength rating of at least A",
+         "anchor": "Paragraph 8",
+         "min_rating": "A"
+        },
+        {
+         "kind": "additional_insured",
+         "line": "general_liability",
+         "quote": "Certificates naming Customer as additional insured on the CGL policy",
+         "anchor": "Paragraph 8"
+        }
+       ]
+      },
+      "name": "record_requirements",
+      "type": "tool_call"
+     }
+    ],
+    "usage_metadata": {
+     "input_tokens": 1400,
+     "total_tokens": 1620,
+     "output_tokens": 220
+    },
+    "additional_kwargs": {},
+    "response_metadata": {},
+    "invalid_tool_calls": []
+   },
+   "type": "ai"
+  },
+  {
+   "data": {
+    "id": "msg_b86bd6eeb1",
+    "name": "review_agent",
+    "type": "ai",
+    "content": "All recorded obligations are grounded.",
+    "tool_calls": [
+     {
+      "id": "call_1",
+      "args": {
+       "notes": "Scripted evaluation fixture"
+      },
+      "name": "finish",
+      "type": "tool_call"
+     }
+    ],
+    "usage_metadata": {
+     "input_tokens": 1400,
+     "total_tokens": 1620,
+     "output_tokens": 220
+    },
+    "additional_kwargs": {},
+    "response_metadata": {},
+    "invalid_tool_calls": []
+   },
+   "type": "ai"
+  },
+  {
+   "data": {
+    "id": "msg_7b776e616d",
+    "name": "review_agent",
+    "type": "ai",
+    "content": "Finished the self-review.",
+    "tool_calls": [
+     {
+      "id": "call_3",
+      "args": {
+       "notes": "Scripted evaluation fixture"
+      },
+      "name": "finish",
+      "type": "tool_call"
+     }
+    ],
+    "usage_metadata": {
+     "input_tokens": 1400,
+     "total_tokens": 1620,
+     "output_tokens": 220
+    },
+    "additional_kwargs": {},
+    "response_metadata": {},
+    "invalid_tool_calls": []
+   },
+   "type": "ai"
+  }
+ ],
+ "env": {
+  "AGENT_PLAN": "on",
+  "AGENT_SELF_REVIEW": "on"
+ },
+ "expected": [
+  {
+   "line": "any",
+   "kind": "other",
+   "value": {
+    "description": "for three years after it ends"
+   },
+   "status": "needs_human",
+   "rule": "R0.human"
+  },
+  {
+   "line": "cyber",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "per_claim",
+    "floor": true,
+    "amount": 5000000.0
+   },
+   "status": "not_met",
+   "rule": "R4.floor"
+  },
+  {
+   "line": "tech_eo",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "per_claim",
+    "amount": 2000000.0
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "tech_eo",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "aggregate",
+    "amount": 2000000.0
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "general_liability",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "per_occurrence",
+    "amount": 1000000.0
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "general_liability",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "aggregate",
+    "amount": 2000000.0
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "cyber",
+   "kind": "coverage_limit",
+   "value": {
+    "basis": "per_claim",
+    "amount": 3000000.0
+   },
+   "status": "not_met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "any",
+   "kind": "carrier_rating",
+   "value": {
+    "min_rating": "A"
+   },
+   "status": "not_met",
+   "rule": "R4.rating"
+  },
+  {
+   "line": "general_liability",
+   "kind": "additional_insured",
+   "value": {},
+   "status": "met",
+   "rule": "R4.endorsement"
+  }
+ ],
+ "audit": {
+  "missing": []
+ },
+ "verify": {
+  "concerns": []
+ },
+ "answers": [
+  [
+   {
+    "note": "Confirm the policy covers the three-year period after the agreement ends.",
+    "index": 0,
+    "decision": "needs_human"
+   }
+  ]
+ ],
+ "extractor": "agent",
+ "paused": false
+}
