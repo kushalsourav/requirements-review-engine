@@ -282,6 +282,15 @@
   #benchmark-drawer .bench-row { padding: 8px 0; border-top: 1px solid var(--line); display: grid; gap: 3px; }
   #benchmark-drawer a { color: var(--accent); }
   .plumbing-label { font: 650 11px var(--mono); color: var(--muted); background: var(--plate); padding: 6px; border-radius: 5px; }
+  .follow-area { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  .follow-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 0; }
+  .follow-toolbar button, .jump-live { color: var(--ink); background: var(--plate); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; cursor: pointer; font: 600 10px var(--sans); }
+  .jump-live { position: absolute; z-index: 4; inset: auto 12px 12px auto; background: var(--accent-soft); color: var(--accent); }
+  .follow-scroll { overflow: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
+  #out > .bd { overflow: hidden; }
+  #outbd { overflow: auto; min-height: 0; }
+  #drawer .follow-area { padding: 0 10px; }
+  #drawer .follow-area > .db { padding-inline: 0; }
 </style>
 </head>
 <body>
@@ -357,7 +366,16 @@
     <div class="tabs"><button id="tab-think" class="on">Thinking <i id="think-n"></i></button><button id="tab-find">Findings <i id="find-n"></i></button></div>
     <div id="live-score" aria-live="polite" hidden></div>
     <div class="bd">
-      <div class="pane on" id="thinkbd"></div>
+      <div class="follow-area" id="think-panel">
+        <div class="follow-toolbar">
+          <button id="think-follow" type="button">● Following live</button>
+          <button id="pause-stream" type="button" aria-pressed="false">Pause stream</button>
+        </div>
+        <div class="follow-scroll" id="think-scroll" tabindex="0" aria-label="Thinking timeline">
+          <div class="pane on" id="thinkbd"></div>
+        </div>
+        <button class="jump-live" id="think-jump" type="button" hidden>↓ Jump to live</button>
+      </div>
       <div class="pane" id="outbd"><div class="empty">findings appear here</div></div>
     </div>
   </div>
@@ -371,9 +389,16 @@
 </dialog>
 <aside id="drawer">
   <div class="dh">Full event log <span id="dmeta"></span><button class="lnk" id="closelog">close ✕</button></div>
-  <div class="db" id="dbody"><div class="empty">run a review to see its events</div></div>
+  <div class="follow-area">
+    <div class="follow-toolbar"><button id="log-follow" type="button">● Following live</button></div>
+    <div class="db follow-scroll" id="log-scroll" tabindex="0" aria-label="Event log">
+      <div id="dbody"><div class="empty">Run a review to see its events.</div></div>
+    </div>
+    <button class="jump-live" id="log-jump" type="button" hidden>↓ Jump to live</button>
+  </div>
 </aside>
 
+<script src="/assets/follow-live.js"></script>
 <script>
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -570,17 +595,21 @@ function stageText(stage, d = {}) {
 const RING_IN = { parse: "r_claim_parse", extract: "r_parse_extract", ground: "r_extract_ground", compare: "r_ground_compare", crosscheck: "r_compare_cross", gate: "r_compare_gate", summarize: "r_gate_sum", persist: "r_sum_persist" };
 
 /* ---------- thinking pane: built directly from AG-UI message / reasoning / tool-call events ---------- */
+const thinkFollow = useFollowLive({ scroller: $("#think-scroll"), content: $("#thinkbd"),
+  chip: $("#think-follow"), jump: $("#think-jump") });
+const logFollow = useFollowLive({ scroller: $("#log-scroll"), content: $("#dbody"),
+  chip: $("#log-follow"), jump: $("#log-jump") });
 const T = { card: null, step: 0, texts: {}, reasons: {}, calls: {} };
 function showTab(which) {
   $("#tab-think").classList.toggle("on", which === "think"); $("#tab-find").classList.toggle("on", which === "find");
-  $("#thinkbd").classList.toggle("on", which === "think"); $("#outbd").classList.toggle("on", which === "find");
-  $("#outbd").parentElement.scrollTop = which === "find" ? 0 : $("#outbd").parentElement.scrollHeight;
+  $("#think-panel").hidden = which !== "think";
+  $("#outbd").classList.toggle("on", which === "find");
 }
-function thinkAppend(el) { const bd = $("#thinkmain"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); el.scrollIntoView({ block: "nearest" }); }
+function thinkAppend(el) { const bd = $("#thinkmain"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); }
 function newCard() {
   T.step++; const el = document.createElement("div"); el.className = "step";
   el.innerHTML = `<div class="sh"><span>step ${T.step}</span><span class="meta">waiting for model…</span></div><div class="body"></div>`;
-  thinkAppend(el); T.card = el; T.cardStart = Date.now(); $("#think-n").textContent = T.step; return el;
+  thinkAppend(el); thinkFollow.step(); T.card = el; T.cardStart = Date.now(); $("#think-n").textContent = T.step; return el;
 }
 function cardBody() { return $(".body", T.card || newCard()); }
 function cardMeta(text) { if (T.card) $(".meta", T.card).textContent = text; }
@@ -588,7 +617,7 @@ function cardNote(title, text, extra = "") {
   // A notice about the current model call goes at the top of that step's card.
   const el = document.createElement("div"); el.className = "step harness"; el.style.margin = "0 0 6px";
   el.innerHTML = `<div class="sh"><span>${esc(title)}</span></div><div class="th">${esc(text)}</div>${extra}`;
-  cardBody().prepend(el); el.scrollIntoView({ block: "nearest" });
+  cardBody().prepend(el);
 }
 function note(title, text, cls = "harness", extra = "") {
   const el = document.createElement("div"); el.className = "step " + cls;
@@ -639,6 +668,7 @@ function handleEvaluator(ev, id) {
     node.className = "step";
     node.innerHTML = `<div class="sh"><span>step ${++E.step}</span></div><div class="body"></div>`;
     pane.appendChild(node);
+    thinkFollow.step();
     E.card = $(".body", node);
     return E.card;
   }
@@ -732,9 +762,11 @@ resetThinking();
 
 /* ---------- event log (mini) + full log drawer ---------- */
 let allEvents = [];
+let renderedLog = 0;
 const NOISY = new Set(["TOOL_CALL_ARGS", "TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT", "STEP_FINISHED", "TOOL_CALL_END", "TEXT_MESSAGE_END", "REASONING_MESSAGE_END", "REASONING_END"]);
 function logEvent(ev, id) {
   allEvents.push({ id, ev });
+  if (ev.type === "STEP_STARTED") logFollow.step();
   if (!NOISY.has(ev.type)) {
     const bd = $("#logbd"); if (bd.textContent === "waiting…") bd.innerHTML = "";
     const line = document.createElement("div");
@@ -747,22 +779,43 @@ function logEvent(ev, id) {
 }
 function renderDrawer() {
   $("#dmeta").textContent = `${allEvents.length} AG-UI events · ${$("#rid").textContent}`;
-  $("#dbody").innerHTML = allEvents.map(({ id, ev }) => {
+  const appended = allEvents.slice(renderedLog);
+  if (!appended.length) return;
+  const body = $("#dbody");
+  body.querySelector(".empty")?.remove();
+  body.insertAdjacentHTML("beforeend", appended.map(({ id, ev }) => {
     const { type, timestamp, ...rest } = ev;
     const cls = type === "RUN_ERROR" ? "error" : String(ev.name || "").startsWith("harness") ? "warn" : "";
     return `<div class="ev ${cls}"><div class="eh"><span>#${id}</span><b>${esc(type)}</b><span></span><span></span><span>${timestamp ? esc(new Date(timestamp).toLocaleTimeString()) : ""}</span></div><pre>${esc(JSON.stringify(rest, null, 2))}</pre></div>`;
-  }).join("");
+  }).join(""));
+  renderedLog = allEvents.length;
 }
-
 /* ---------- AG-UI event handling ---------- */
 let state = {}, currentId = null, es = null, runOver = false;
-const q = []; let busy = false;
+const q = []; let busy = false, streamPaused = false;
+function setStreamPaused(value) {
+  streamPaused = value;
+  const button = $("#pause-stream");
+  button.textContent = value ? "Resume stream" : "Pause stream";
+  button.setAttribute("aria-pressed", String(value));
+  if (!value && q.length && !busy) pump();
+}
+$("#pause-stream").addEventListener("click", () => setStreamPaused(!streamPaused));
+
 function enqueue(ev, id) {
   if (id) lastSeen = Math.max(lastSeen, id);
-  if (ev.source === "evaluator") { handleEvaluator(ev, id); return; }
-  q.push([ev, id]); if (!busy) pump();
+  q.push([ev, id]);
+  if (!busy && !streamPaused) pump();
 }
-async function pump() { busy = true; while (q.length) { const [ev, id] = q.shift(); try { await handle(ev, id); } catch (e) { console.error(e, ev); } } busy = false; }
+async function pump() {
+  busy = true;
+  while (q.length && !streamPaused) {
+    const [ev, id] = q.shift();
+    try { if (ev.source === "evaluator") handleEvaluator(ev, id); else await handle(ev, id); }
+    catch (error) { console.error(error, ev); }
+  }
+  busy = false;
+}
 
 async function handle(ev, id) {
   logEvent(ev, id);
@@ -965,7 +1018,7 @@ function follow(id, after = 0) {
 }
 
 function reset() {
-  finish(); stopWait(); state = {}; allEvents = []; q.length = 0; lastSeen = 0;
+  finish(); stopWait(); state = {}; allEvents = []; renderedLog = 0; q.length = 0; lastSeen = 0; setStreamPaused(false);
   Object.assign(T, { card: null, step: 0, texts: {}, reasons: {}, calls: {} });
   $$(".cell").forEach((c) => { c.className = "cell" + (c.classList.contains("decide") ? " decide" : ""); $(".d", c).textContent = ""; $(".n i", c).textContent = ""; });
   $$("#db [data-t]").forEach((s) => s.classList.remove("lit"));
@@ -974,7 +1027,7 @@ function reset() {
   $("#hub-st").textContent = "idle"; $("#hub-c").innerHTML = ""; $("#hub-t").textContent = ""; $("#hub").classList.remove("spin");
   kv("q-state", "state", "idle"); kv("llm-state", "state", "idle");
   $("#outbd").innerHTML = `<div class="empty">waiting for the engine…</div>`;
-  resetThinking(); evaluationPipe(false); liveScore(null);
+  resetThinking(); thinkFollow.reset(); logFollow.reset(); evaluationPipe(false); liveScore(null);
   $("#evaluator-model").textContent = "independent"; kv("evaluator-state", "state", "idle");
   $("#think-n").textContent = ""; $("#find-n").textContent = ""; showTab("think");
 }

@@ -15,6 +15,9 @@ const VERSION = existsSync(VERSION_FILE) ? readFileSync(VERSION_FILE, "utf8").tr
 const SAMPLES_DIR = process.env.SAMPLES_DIR ?? join(import.meta.dir, "../../samples");
 
 // Demo UI: input → live backend pipeline → findings
+app.get("/assets/follow-live.js", (c) => c.body(readFileSync(join(PUBLIC_DIR, "follow-live.js"), "utf8"),
+  200, { "Content-Type": "text/javascript; charset=utf-8" }));
+
 app.get("/", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 
 app.get("/evaluations", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
