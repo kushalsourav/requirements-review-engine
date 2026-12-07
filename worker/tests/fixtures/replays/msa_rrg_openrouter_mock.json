@@ -1,0 +1,447 @@
+{
+ "note": "sample MSA vs RRG policy, recorded through ChatOpenRouter (mock server)",
+ "contract_text": "9. INSURANCE\n\n9.1 Vendor shall maintain, at its own expense, Commercial General Liability insurance with limits of not less than $1,000,000 per occurrence and $2,000,000 in the aggregate. Customer shall be named as an additional insured on the Commercial General Liability policy, and such coverage shall be primary and non-contributory.\n\n9.2 Vendor shall maintain Technology Errors and Omissions insurance with limits of not less than $3,000,000 per claim and $3,000,000 aggregate.\n\n9.3 Vendor shall maintain Cyber and Network Security insurance with limits of not less than $2,000,000 per claim.\n\n9.4 All policies shall be issued by insurers admitted to do business in the State of New York with an A.M. Best rating of A- VII or better. Policies issued by risk retention groups are not acceptable.\n\n9.5 Vendor shall provide Customer with at least 30 days' prior written notice of cancellation of any required coverage.\n",
+ "policy": {
+  "policy_number": "TRRG-2026-004217",
+  "carrier": {
+   "name": "Example Technology Risk Retention Group",
+   "am_best_rating": null,
+   "admitted": false,
+   "risk_retention_group": true
+  },
+  "notice_of_cancellation_days": 30,
+  "coverages": [
+   {
+    "line": "general_liability",
+    "per_occurrence": 1000000,
+    "aggregate": 2000000,
+    "form": "CGL-01",
+    "endorsements": [
+     "additional_insured"
+    ]
+   },
+   {
+    "line": "tech_eo",
+    "per_occurrence": 2000000,
+    "aggregate": 2000000,
+    "form": "TEO-03",
+    "endorsements": []
+   },
+   {
+    "line": "cyber",
+    "per_occurrence": 2000000,
+    "aggregate": 2000000,
+    "form": "CYB-02",
+    "endorsements": []
+   }
+  ]
+ },
+ "responses": [
+  {
+   "type": "ai",
+   "data": {
+    "content": "Plan, by section:\n- 9.1 General Liability: $1M per occurrence, $2M aggregate; additional insured; primary & non-contributory\n- 9.2 Tech E&O: $3M per claim, $3M aggregate\n- 9.3 Cyber: $2M per claim\n- 9.4 carrier: A.M. Best A- VII or better; admitted in New York; no risk retention groups\n- 9.5 30 days' notice of cancellation",
+    "additional_kwargs": {
+     "reasoning_content": "Read all five subsections first; 9.1 and 9.4 each hold several obligations."
+    },
+    "response_metadata": {
+     "finish_reason": "stop",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-8b6f6f15e1b5",
+     "created": 1796628919,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-b4ab-7221-8ffa-6a37062443c4",
+    "tool_calls": [],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  },
+  {
+   "type": "ai",
+   "data": {
+    "content": "Recording everything in the contract in one batch: General Liability limits and endorsements (9.1), Tech E&O (9.2), Cyber (9.3), the insurer rules in 9.4 and the 30-day notice in 9.5.",
+    "additional_kwargs": {
+     "reasoning_content": "9.1 bundles four obligations; each limit is its own item. 9.4's RRG ban is the admitted-carrier rule."
+    },
+    "response_metadata": {
+     "finish_reason": "tool_calls",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-0503bef8bdf7",
+     "created": 1796628920,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-b6b9-7608-8d11-ca5d013d648b",
+    "tool_calls": [
+     {
+      "name": "record_requirements",
+      "args": {
+       "items": [
+        {
+         "line": "general_liability",
+         "kind": "coverage_limit",
+         "amount": 1000000,
+         "basis": "per_occurrence",
+         "anchor": "Section 9.1",
+         "quote": "not less than $1,000,000 per occurrence",
+         "confidence": 0.95
+        },
+        {
+         "line": "general_liability",
+         "kind": "coverage_limit",
+         "amount": 2000000,
+         "basis": "aggregate",
+         "anchor": "Section 9.1",
+         "quote": "$2,000,000 general aggregate",
+         "confidence": 0.9
+        },
+        {
+         "line": "general_liability",
+         "kind": "additional_insured",
+         "anchor": "Section 9.1",
+         "quote": "Customer shall be named as an additional insured",
+         "confidence": 0.93
+        },
+        {
+         "line": "general_liability",
+         "kind": "primary_noncontributory",
+         "anchor": "Section 9.1",
+         "quote": "such coverage shall be primary and non-contributory",
+         "confidence": 0.92
+        },
+        {
+         "line": "tech_eo",
+         "kind": "coverage_limit",
+         "amount": 3000000,
+         "basis": "per_claim",
+         "anchor": "Section 9.2",
+         "quote": "$3,000,000 per claim",
+         "confidence": 0.95
+        },
+        {
+         "line": "tech_eo",
+         "kind": "coverage_limit",
+         "amount": 3000000,
+         "basis": "aggregate",
+         "anchor": "Section 9.2",
+         "quote": "$3,000,000 aggregate",
+         "confidence": 0.94
+        },
+        {
+         "line": "cyber",
+         "kind": "coverage_limit",
+         "amount": 2000000,
+         "basis": "per_claim",
+         "anchor": "Section 9.3",
+         "quote": "$2,000,000 per claim",
+         "confidence": 0.93
+        },
+        {
+         "line": "any",
+         "kind": "carrier_rating",
+         "min_rating": "A- VII",
+         "anchor": "Section 9.4",
+         "quote": "A.M. Best rating of A- VII or better",
+         "confidence": 0.95
+        },
+        {
+         "line": "any",
+         "kind": "admitted_carrier",
+         "basis": "none",
+         "amount": 0,
+         "anchor": "Section 9.4",
+         "quote": "Policies issued by risk retention groups are not acceptable",
+         "confidence": 0.93
+        },
+        {
+         "line": "any",
+         "kind": "notice_of_cancellation",
+         "days": "30",
+         "anchor": "Section 9.5",
+         "quote": "at least 30 days' prior written notice of cancellation",
+         "confidence": 0.94
+        }
+       ]
+      },
+      "id": "call_6",
+      "type": "tool_call"
+     }
+    ],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  },
+  {
+   "type": "ai",
+   "data": {
+    "content": "Item 2 was rejected because I paraphrased the aggregate wording. Resending just that item with the exact words.",
+    "additional_kwargs": {},
+    "response_metadata": {
+     "finish_reason": "tool_calls",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-99b85beec367",
+     "created": 1796628920,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-b9eb-71dd-aa15-4eef27514cb4",
+    "tool_calls": [
+     {
+      "name": "record_requirements",
+      "args": {
+       "items": [
+        {
+         "line": "general_liability",
+         "kind": "coverage_limit",
+         "amount": 2000000,
+         "basis": "aggregate",
+         "anchor": "Section 9.1",
+         "quote": "$2,000,000 in the aggregate",
+         "confidence": 0.95
+        }
+       ]
+      },
+      "id": "call_7",
+      "type": "tool_call"
+     }
+    ],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  },
+  {
+   "type": "ai",
+   "data": {
+    "content": "9.4 also requires insurers admitted in New York: a separate requirement from the risk retention group ban.",
+    "additional_kwargs": {},
+    "response_metadata": {
+     "finish_reason": "tool_calls",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-71fa48f091c4",
+     "created": 1796628921,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-baaa-74c1-a196-f7dbd8166472",
+    "tool_calls": [
+     {
+      "name": "record_requirement",
+      "args": {
+       "line": "any",
+       "kind": "admitted_carrier",
+       "state": "New York",
+       "anchor": "Section 9.4",
+       "quote": "insurers admitted to do business in the State of New York",
+       "confidence": 0.9
+      },
+      "id": "call_8",
+      "type": "tool_call"
+     }
+    ],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  },
+  {
+   "type": "ai",
+   "data": {
+    "content": "All requirements recorded. Finishing.",
+    "additional_kwargs": {},
+    "response_metadata": {
+     "finish_reason": "tool_calls",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-01e972418053",
+     "created": 1796628921,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-bb55-7692-96a0-6a9b1eab518c",
+    "tool_calls": [
+     {
+      "name": "finish",
+      "args": {
+       "notes": "draft"
+      },
+      "id": "call_9",
+      "type": "tool_call"
+     }
+    ],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  },
+  {
+   "type": "ai",
+   "data": {
+    "content": "Self-review: limits for GL, E&O and Cyber are all recorded with both bases where given; AI and primary & non-contributory recorded; no waiver of subrogation in this contract; rating with size class VII, admitted in New York, the RRG ban and 30-day notice recorded; nothing that needs 'other'. Finishing.",
+    "additional_kwargs": {},
+    "response_metadata": {
+     "finish_reason": "tool_calls",
+     "model_name": "nvidia/nemotron-mock",
+     "id": "gen-2073a0fb3023",
+     "created": 1796628921,
+     "object": "chat.completion.chunk",
+     "model_provider": "openrouter"
+    },
+    "type": "ai",
+    "name": "review_agent",
+    "id": "lc_run--01a24f6d-bbaf-765c-b36f-2b1a994e0a7d",
+    "tool_calls": [
+     {
+      "name": "finish",
+      "args": {
+       "notes": "11 requirements. Gaps: Tech E&O limits ($2M vs $3M), no primary & non-contributory endorsement, unrated carrier, and the contract bans risk retention groups."
+      },
+      "id": "call_10",
+      "type": "tool_call"
+     }
+    ],
+    "invalid_tool_calls": [],
+    "usage_metadata": {
+     "input_tokens": 1500,
+     "output_tokens": 240,
+     "total_tokens": 1740
+    }
+   }
+  }
+ ],
+ "env": {
+  "AGENT_PLAN": "on",
+  "AGENT_SELF_REVIEW": "on"
+ },
+ "expected": [
+  {
+   "line": "general_liability",
+   "kind": "coverage_limit",
+   "value": {
+    "amount": 1000000.0,
+    "basis": "per_occurrence"
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "general_liability",
+   "kind": "additional_insured",
+   "value": {},
+   "status": "met",
+   "rule": "R4.endorsement"
+  },
+  {
+   "line": "general_liability",
+   "kind": "primary_noncontributory",
+   "value": {},
+   "status": "not_met",
+   "rule": "R4.endorsement"
+  },
+  {
+   "line": "tech_eo",
+   "kind": "coverage_limit",
+   "value": {
+    "amount": 3000000.0,
+    "basis": "per_claim"
+   },
+   "status": "not_met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "tech_eo",
+   "kind": "coverage_limit",
+   "value": {
+    "amount": 3000000.0,
+    "basis": "aggregate"
+   },
+   "status": "not_met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "cyber",
+   "kind": "coverage_limit",
+   "value": {
+    "amount": 2000000.0,
+    "basis": "per_claim"
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "any",
+   "kind": "carrier_rating",
+   "value": {
+    "min_rating": "A-",
+    "min_size": "VII"
+   },
+   "status": "not_met",
+   "rule": "R4.rating"
+  },
+  {
+   "line": "any",
+   "kind": "admitted_carrier",
+   "value": {
+    "no_rrg": true
+   },
+   "status": "not_met",
+   "rule": "R4.admitted"
+  },
+  {
+   "line": "any",
+   "kind": "notice_of_cancellation",
+   "value": {
+    "days": 30
+   },
+   "status": "met",
+   "rule": "R4.notice"
+  },
+  {
+   "line": "general_liability",
+   "kind": "coverage_limit",
+   "value": {
+    "amount": 2000000.0,
+    "basis": "aggregate"
+   },
+   "status": "met",
+   "rule": "R4.limit"
+  },
+  {
+   "line": "any",
+   "kind": "admitted_carrier",
+   "value": {
+    "state": "NY"
+   },
+   "status": "not_met",
+   "rule": "R4.admitted"
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+12. Insurance
+
+12.1 Supplier shall procure and maintain the insurance set out in Schedule 4 for the duration of this Agreement and for three years after it ends.
+
+12.2 Where Supplier processes Customer Personal Data, the cyber liability limit in Schedule 4 shall be increased to the greater of $5,000,000 or two times the annual fees.
+
+Schedule 4 - Minimum Insurance
+
+Professional / Technology E&O: USD 2M each claim / USD 2M annual aggregate
+
+Commercial General Liability: USD 1M each occurrence / USD 2M aggregate
+
+Cyber & Privacy Liability: USD 3M each claim
+
+All insurers must hold an AM Best financial strength rating of at least A. Certificates naming Customer as additional insured on the CGL policy shall be delivered before the Effective Date.

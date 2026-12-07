@@ -1,0 +1,11 @@
+9. INSURANCE
+
+9.1 Vendor shall maintain, at its own expense, Commercial General Liability insurance with limits of not less than $1,000,000 per occurrence and $2,000,000 in the aggregate. Customer shall be named as an additional insured on the Commercial General Liability policy, and such coverage shall be primary and non-contributory.
+
+9.2 Vendor shall maintain Technology Errors and Omissions insurance with limits of not less than $3,000,000 per claim and $3,000,000 aggregate.
+
+9.3 Vendor shall maintain Cyber and Network Security insurance with limits of not less than $2,000,000 per claim.
+
+9.4 All policies shall be issued by insurers admitted to do business in the State of New York with an A.M. Best rating of A- VII or better. Policies issued by risk retention groups are not acceptable.
+
+9.5 Vendor shall provide Customer with at least 30 days' prior written notice of cancellation of any required coverage.

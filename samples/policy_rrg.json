@@ -1,0 +1,35 @@
+{
+  "policy_number": "TRRG-2026-004217",
+  "carrier": {
+    "name": "Example Technology Risk Retention Group",
+    "am_best_rating": null,
+    "admitted": false,
+    "risk_retention_group": true
+  },
+  "notice_of_cancellation_days": 30,
+  "coverages": [
+    {
+      "line": "general_liability",
+      "per_occurrence": 1000000,
+      "aggregate": 2000000,
+      "form": "CGL-01",
+      "endorsements": [
+        "additional_insured"
+      ]
+    },
+    {
+      "line": "tech_eo",
+      "per_occurrence": 2000000,
+      "aggregate": 2000000,
+      "form": "TEO-03",
+      "endorsements": []
+    },
+    {
+      "line": "cyber",
+      "per_occurrence": 2000000,
+      "aggregate": 2000000,
+      "form": "CYB-02",
+      "endorsements": []
+    }
+  ]
+}

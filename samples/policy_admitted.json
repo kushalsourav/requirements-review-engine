@@ -1,0 +1,46 @@
+{
+  "policy_number": "CIC-2026-118034",
+  "carrier": {
+    "name": "Example Admitted Insurance Company",
+    "am_best_rating": "A-",
+    "admitted": true,
+    "am_best_size": "VIII",
+    "admitted_states": [
+      "NY",
+      "NJ",
+      "CT",
+      "PA",
+      "CA",
+      "TX",
+      "IL",
+      "MA"
+    ]
+  },
+  "notice_of_cancellation_days": 30,
+  "coverages": [
+    {
+      "line": "general_liability",
+      "per_occurrence": 1000000,
+      "aggregate": 2000000,
+      "form": "CGL-01",
+      "endorsements": [
+        "additional_insured",
+        "primary_noncontributory"
+      ]
+    },
+    {
+      "line": "tech_eo",
+      "per_occurrence": 3000000,
+      "aggregate": 3000000,
+      "form": "TEO-03",
+      "endorsements": []
+    },
+    {
+      "line": "cyber",
+      "per_occurrence": 2000000,
+      "aggregate": 2000000,
+      "form": "CYB-02",
+      "endorsements": []
+    }
+  ]
+}

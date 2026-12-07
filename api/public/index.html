@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Requirements Review Engine</title>
+<style>
+  :root {
+    --bg: #ffffff; --ink: #17181b; --muted: #7a7d85; --faint: #a9acb3;
+    --line: #dcdee3; --block: #ffffff; --plate: #f7f8fa;
+    --pipe-out: #d5d8de; --pipe-in: #f3f4f6;
+    --accent: #2f54eb; --accent-soft: #edf1ff;
+    --ok: #12805c; --ok-soft: #e7f6ef; --bad: #c8322b; --bad-soft: #fdeceb;
+    --warn: #b26a00; --warn-soft: #fff4e0;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 var(--sans); overflow: hidden; }
+  .top { height: 48px; display: flex; align-items: center; gap: 14px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+  .top h1 { margin: 0; font-size: 14px; letter-spacing: .02em; }
+  .top .tag { font: 11px var(--mono); color: var(--muted); }
+  .top .right { margin-left: auto; font: 11px var(--mono); color: var(--muted); display: flex; gap: 16px; }
+  .top a { color: var(--accent); }
+  .led { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); margin-right: 6px; vertical-align: 1px; }
+  .led.on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+
+  #viewport { position: relative; height: calc(100% - 48px); display: grid; place-items: center; }
+  #stage { position: absolute; width: 1440px; height: 900px; transform-origin: center center;
+    background-image: radial-gradient(#e6e8ec 1px, transparent 1px); background-size: 16px 16px; }
+  svg#pipes { position: absolute; inset: 0; width: 1440px; height: 900px; pointer-events: none; }
+
+  .blk { position: absolute; background: var(--block); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; transition: border-color .3s, box-shadow .3s, background .3s; }
+  .blk::before, .blk::after { content: ""; position: absolute; width: 6px; height: 6px; border: 1px solid var(--line); background: #fff; border-radius: 1px; }
+  .blk::before { top: -4px; left: -4px; } .blk::after { bottom: -4px; right: -4px; }
+  .blk > .hd { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .blk > .hd small { font: 10px var(--mono); letter-spacing: 0; text-transform: none; color: var(--muted); }
+  .blk > .bd { padding: 9px 10px; flex: 1; min-height: 0; overflow: auto; }
+  .blk.hot { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .blk.warn { border-color: #f0c47a; box-shadow: 0 0 0 4px var(--warn-soft); }
+  .blk.err { border-color: #ef9b96; box-shadow: 0 0 0 4px var(--bad-soft); }
+  .kv { font: 11px var(--mono); color: var(--muted); }
+  .kv b { color: var(--ink); font-weight: 500; }
+
+  /* I/O ports */
+  #in .bd, #out .bd { display: flex; flex-direction: column; gap: 9px; }
+  label { font: 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 5px; background: var(--plate); color: var(--ink); font: 11px/1.5 var(--mono); padding: 7px; }
+  select { font: 12px var(--sans); }
+  textarea { resize: none; flex: 1; }
+  #contract { min-height: 300px; } #policy { min-height: 170px; }
+  button.run { border: 0; border-radius: 5px; padding: 11px; background: var(--ink); color: #fff; font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  button.run:disabled { background: var(--faint); cursor: wait; }
+
+  /* core */
+  #core { background: transparent; border: 1.5px solid #c9ccd3; }
+  #core > .hd { background: #fff; border-radius: 6px 6px 0 0; }
+  .layer { position: absolute; border: 1px solid #e3e5e9; border-radius: 6px; pointer-events: none; }
+  .cell { position: absolute; background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 8px 9px; transition: all .3s; }
+  .cell .n { font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; display: flex; justify-content: space-between; }
+  .cell .n i { font-style: normal; font-weight: 400; color: var(--muted); letter-spacing: 0; text-transform: none; }
+  .cell .t { font: 10px var(--mono); color: var(--muted); margin-top: 2px; }
+  .cell .d { font: 10.5px var(--mono); margin-top: 5px; color: var(--ink); word-break: break-word; }
+  .cell.decide { border-left: 3px solid var(--ink); }
+  .cell.hot { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .cell.ok { border-color: #a9d9c4; } .cell.ok .n::after { content: ""; }
+  .cell.warn { border-color: #f0c47a; background: var(--warn-soft); }
+  .cell.err { border-color: #ef9b96; background: var(--bad-soft); }
+  .cell.skip { border-style: dashed; opacity: .6; }
+  .cell .st { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--line); margin-right: 6px; }
+  .cell.hot .st { background: var(--accent); } .cell.ok .st { background: var(--ok); } .cell.warn .st { background: var(--warn); } .cell.err .st { background: var(--bad); }
+  #hub { position: absolute; border: 1px solid var(--ink); border-radius: 6px; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 8px; }
+  #hub .lbl { font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  #hub .big { font: 600 18px var(--mono); margin: 4px 0; }
+  #hub .counts { display: flex; gap: 10px; font: 11px var(--mono); }
+  #hub .counts span b { display: block; font-size: 20px; }
+  .c-ok { color: var(--ok); } .c-bad { color: var(--bad); } .c-warn { color: var(--warn); }
+  #hub.spin { animation: hubpulse 1.2s ease-in-out infinite; }
+  @keyframes hubpulse { 50% { box-shadow: 0 0 0 6px var(--accent-soft); } }
+
+  /* db + log */
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chips span { font: 10.5px var(--mono); padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); background: var(--plate); transition: all .3s; }
+  .chips span.lit { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+  #log .bd { font: 10.5px/1.55 var(--mono); color: var(--muted); }
+  #log .bd div b { color: var(--ink); font-weight: 500; }
+  #log .bd div.w b { color: var(--warn); } #log .bd div.e b { color: var(--bad); }
+
+  /* output */
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .tile { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
+  .tile b { display: block; font-size: 20px; text-transform: none; }
+  .meta { font: 10.5px var(--mono); color: var(--muted); }
+  .f { border: 1px solid var(--line); border-radius: 4px; padding: 7px 8px; cursor: pointer; }
+  .f .row { display: flex; gap: 6px; align-items: baseline; }
+  .pill { font: 600 9.5px var(--mono); text-transform: uppercase; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+  .cx { border: 1px solid #ef9b96; background: var(--bad-soft); color: var(--bad); border-radius: 4px; font: 600 10px var(--mono); padding: 2px 8px; cursor: pointer; text-transform: uppercase; letter-spacing: .06em; }
+  .cx:disabled { opacity: .5; cursor: wait; }
+  .rule { font: 9.5px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: auto; white-space: nowrap; }
+  .rv { border: 1px solid #f0c47a; background: var(--warn-soft); border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+  .rv h4 { margin: 0 0 4px; font: 600 12px var(--sans); }
+  .rv .it { background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 8px; margin-top: 8px; }
+  .rv .it .q { font: 11px var(--mono); color: var(--muted); margin: 4px 0; }
+  .rv .ch { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+  .rv .ch button { border: 1px solid var(--line); background: var(--plate); border-radius: 4px; font: 10.5px var(--mono); padding: 3px 7px; cursor: pointer; }
+  .rv .ch button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .rv input { width: 100%; box-sizing: border-box; margin-top: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 5px; font: 11px var(--sans); }
+  .rv .go { margin-top: 10px; width: 100%; }
+  .pill.met { background: var(--ok-soft); color: var(--ok); } .pill.not_met { background: var(--bad-soft); color: var(--bad); } .pill.needs_human { background: var(--warn-soft); color: var(--warn); }
+  .f .req { font-weight: 600; font-size: 12px; }
+  .f .why { font-size: 11.5px; margin-top: 3px; color: #3c3e44; }
+  .f .more { display: none; margin-top: 6px; font-size: 11px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 7px; }
+  .f.open .more { display: block; }
+  .f .more q { color: var(--ink); }
+  .f .fbk { margin-top: 6px; display: flex; gap: 6px; align-items: center; font: 10px var(--mono); }
+  .f .fbk select { width: auto; padding: 2px 4px; font-size: 11px; }
+  .empty { color: var(--faint); font: 11px var(--mono); text-align: center; margin-top: 40px; }
+  .hd button.lnk { border: 1px solid var(--line); background: #fff; border-radius: 3px; font: 10px var(--mono); padding: 1px 6px; cursor: pointer; color: var(--ink); }
+  .hd button.lnk:hover { border-color: var(--ink); }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; border: 0; background: #fff; padding: 7px; font: 600 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+  .tabs button.on { color: var(--ink); border-bottom-color: var(--ink); }
+  .tabs button i { font-style: normal; font-weight: 400; color: var(--muted); }
+  .pane { display: none; } .pane.on { display: flex; flex-direction: column; gap: 8px; }
+  .step { border: 1px solid var(--line); border-radius: 4px; padding: 7px 8px; }
+  .step .sh { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .step .th { font-size: 12.5px; margin: 4px 0 2px; color: var(--ink); }
+  .step details { margin: 3px 0; } .step summary { font: 10.5px var(--mono); color: var(--muted); cursor: pointer; }
+  .step .rs { font: italic 11.5px/1.45 var(--sans); color: #5b5e66; white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 7px; margin-top: 3px; }
+  .call { font: 10.5px/1.45 var(--mono); margin-top: 4px; padding: 4px 6px; background: var(--plate); border-radius: 3px; word-break: break-word; }
+  .call .nm { color: var(--accent); font-weight: 600; }
+  .call .items { margin: 3px 0 2px 10px; color: #3c3e44; }
+  .call .res { display: block; color: var(--muted); margin-top: 2px; white-space: pre-wrap; }
+  .call.ok .res { color: var(--ok); } .call.warn .res { color: var(--warn); } .call.error .res { color: var(--bad); }
+  .step.harness { border-style: dashed; background: var(--warn-soft); }
+  .pill.dismissed { background: var(--plate); color: var(--muted); text-decoration: line-through; }
+  .f.dismissed { opacity: .55; }
+  .rep { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 5px; padding: 9px 10px; margin-bottom: 10px; background: #fff; }
+  .rep h4 { margin: 0 0 4px; font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; display: flex; justify-content: space-between; }
+  .rep h4 small { font: 10px var(--mono); color: var(--muted); text-transform: none; letter-spacing: 0; }
+  .rep p { margin: 4px 0; font-size: 12.5px; }
+  .rep ul { margin: 4px 0 4px 16px; padding: 0; font-size: 12px; }
+  .rep pre { white-space: pre-wrap; font: 11.5px/1.45 var(--sans); background: var(--plate); padding: 8px; border-radius: 4px; margin: 4px 0 0; }
+  .flag { border: 1px solid #f0c47a; background: var(--warn-soft); border-radius: 4px; padding: 7px 8px; font-size: 12px; }
+  #hub { overflow: hidden; }
+  #hub .thought { font: 10.5px/1.35 var(--sans); color: var(--muted); margin-top: 5px; max-height: 42px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  #drawer { position: fixed; top: 48px; right: 0; bottom: 0; width: min(760px, 92vw); background: #fff; border-left: 1px solid var(--line);
+    box-shadow: -12px 0 30px rgba(20,22,30,.06); transform: translateX(100%); transition: transform .25s; display: flex; flex-direction: column; z-index: 10; }
+  #drawer.open { transform: none; }
+  #drawer .dh { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  #drawer .dh span { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); }
+  #drawer .dh button { margin-left: auto; }
+  #drawer .db { overflow: auto; padding: 10px 14px; flex: 1; }
+  .ev { border: 1px solid var(--line); border-radius: 4px; margin-bottom: 8px; }
+  .ev .eh { display: grid; grid-template-columns: 44px 100px 70px 70px 1fr; gap: 8px; padding: 6px 9px; font: 11px var(--mono); background: var(--plate); border-bottom: 1px solid var(--line); }
+  .ev .eh b { font-weight: 600; }
+  .ev.warn .eh { background: var(--warn-soft); } .ev.error .eh { background: var(--bad-soft); }
+  .ev pre { margin: 0; padding: 8px 9px; font: 11px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+  .hint { margin: 8px 9px 0; padding: 7px 9px; border-radius: 4px; background: var(--warn-soft); color: #6b4300; font: 11.5px var(--sans); }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>REQUIREMENTS REVIEW ENGINE</h1>
+  <span class="tag">contract requirements → checked against a policy · the LLM reads, code decides</span>
+  <div class="right"><a href="/evaluations">Evaluations</a><span id="ver"></span><span id="health"><span class="led"></span>api</span><span id="rid">no review yet</span><button id="cancel" class="cx" hidden>cancel</button></div>
+</div>
+
+<div id="viewport">
+<div id="stage">
+  <svg id="pipes" viewBox="0 0 1440 900"></svg>
+
+  <!-- INPUT PORT (left) -->
+  <div class="blk" id="in" style="left:20px;top:30px;width:300px;height:840px">
+    <div class="hd">Input port <small>POST /reviews</small></div>
+    <div class="bd">
+      <label for="contractSel">Client contract</label>
+      <select id="contractSel"></select>
+      <textarea id="contract" spellcheck="false"></textarea>
+      <label for="policySel">Policy · from policy system</label>
+      <select id="policySel"></select>
+      <textarea id="policy" spellcheck="false"></textarea>
+      <button class="run" id="run">▶ Run review</button>
+    </div>
+  </div>
+
+  <!-- TOP ROW -->
+  <div class="blk" id="queue" style="left:360px;top:30px;width:200px;height:140px">
+    <div class="hd">Job queue <small>postgres</small></div>
+    <div class="bd"><div class="kv">claim <b>FOR UPDATE SKIP LOCKED</b></div><div class="kv">retry <b>10s · 20s · 40s</b></div><div class="kv">then <b>dead-letter</b></div><div class="kv" id="q-state" style="margin-top:6px">state <b>idle</b></div></div>
+  </div>
+  <div class="blk" id="api" style="left:600px;top:30px;width:240px;height:140px">
+    <div class="hd">API gateway <small>Bun · Hono · Drizzle</small></div>
+    <div class="bd"><div class="kv">validate <b>zod schema</b></div><div class="kv">dedupe <b>Idempotency-Key</b></div><div class="kv">write <b>review + job, 1 txn</b></div><div class="kv" id="api-state" style="margin-top:6px">last <b>—</b></div></div>
+  </div>
+  <div class="blk" id="llm" style="left:880px;top:30px;width:200px;height:140px">
+    <div class="hd">LLM provider <small>external</small></div>
+    <div class="bd"><div class="kv">openrouter · gemini · anthropic · openai · bedrock</div><div class="kv">streams <b>text · reasoning · tool calls</b></div><div class="kv" id="llm-state" style="margin-top:6px">state <b>idle</b></div></div>
+  </div>
+
+  <!-- CORE -->
+  <div class="blk" id="core" style="left:480px;top:230px;width:480px;height:440px">
+    <div class="hd">Review engine <small>worker · Python · LangGraph</small></div>
+  </div>
+
+  <!-- BOTTOM ROW -->
+  <div class="blk" id="db" style="left:360px;top:730px;width:200px;height:140px">
+    <div class="hd">Postgres <small>state</small></div>
+    <div class="bd chips">
+      <span data-t="reviews">reviews</span><span data-t="jobs">jobs</span><span data-t="requirements">requirements</span>
+      <span data-t="findings">findings</span><span data-t="agui_events">agui_events</span><span data-t="feedback">feedback</span>
+    </div>
+  </div>
+  <div class="blk" id="log" style="left:600px;top:730px;width:240px;height:140px">
+    <div class="hd">Event log <button class="lnk" id="openlog">full log ⤢</button></div>
+    <div class="bd" id="logbd"><div>waiting…</div></div>
+  </div>
+  <div class="blk" id="fb" style="left:880px;top:730px;width:200px;height:140px">
+    <div class="hd">Feedback → eval <small>human loop</small></div>
+    <div class="bd"><div class="kv">corrections are stored per finding and become eval cases</div><div class="kv" id="fb-state" style="margin-top:6px">saved <b>0</b></div></div>
+  </div>
+
+  <!-- OUTPUT PORT (right) -->
+  <div class="blk" id="out" style="left:1120px;top:30px;width:300px;height:840px">
+    <div class="hd">Output port <small>GET /reviews/:id</small></div>
+    <div class="tabs"><button id="tab-think" class="on">Thinking <i id="think-n"></i></button><button id="tab-find">Findings <i id="find-n"></i></button></div>
+    <div class="bd">
+      <div class="pane on" id="thinkbd"><div class="empty">the agent's thinking appears here, step by step</div></div>
+      <div class="pane" id="outbd"><div class="empty">findings appear here</div></div>
+    </div>
+  </div>
+</div>
+</div>
+
+<aside id="drawer">
+  <div class="dh">Full event log <span id="dmeta"></span><button class="lnk" id="closelog">close ✕</button></div>
+  <div class="db" id="dbody"><div class="empty">run a review to see its events</div></div>
+</aside>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const money = (n) => "$" + Number(n).toLocaleString("en-US");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NS = "http://www.w3.org/2000/svg";
+
+/* ---------- scale the 1440×900 die to the window ---------- */
+function fit() {
+  const vp = $("#viewport"), s = Math.min(vp.clientWidth / 1460, vp.clientHeight / 910);
+  $("#stage").style.transform = `scale(${s})`;
+}
+addEventListener("resize", fit); fit();
+
+/* ---------- core layout: layers, ring of stage cells, hub ---------- */
+const CORE = { x: 480, y: 230, w: 480, h: 440 };
+const CELLS = [
+  { id: "claim",     name: "Claim",     tech: "lock job row",          x: 500, y: 262, w: 130, h: 88 },
+  { id: "parse",     name: "Parse",     tech: "sections + anchors",    x: 655, y: 262, w: 130, h: 88 },
+  { id: "extract",   name: "Agent",     tech: "LangGraph tool loop",   x: 810, y: 262, w: 130, h: 88 },
+  { id: "ground",    name: "Ground",    tech: "quotes must exist · checked per tool call", x: 810, y: 385, w: 130, h: 135 },
+  { id: "compare",   name: "Compare",   tech: "code · no LLM",         x: 810, y: 560, w: 130, h: 92, decide: true },
+  { id: "gate",      name: "Gate",      tech: "unsure → human",        x: 655, y: 560, w: 130, h: 92, decide: true },
+  { id: "summarize", name: "Summarize", tech: "review status",         x: 500, y: 560, w: 130, h: 92 },
+  { id: "persist",   name: "Persist",   tech: "1 txn + versions",      x: 500, y: 385, w: 130, h: 135 },
+];
+(function buildCore() {
+  const stage = $("#stage");
+  [10, 20].forEach((inset) => {
+    const l = document.createElement("div"); l.className = "layer";
+    Object.assign(l.style, { left: CORE.x + inset + "px", top: CORE.y + 30 + inset / 2 + "px", width: CORE.w - inset * 2 + "px", height: CORE.h - 30 - inset * 1.5 + "px" });
+    stage.appendChild(l);
+  });
+  for (const c of CELLS) {
+    const el = document.createElement("div");
+    el.className = "cell" + (c.decide ? " decide" : ""); el.id = "cell-" + c.id;
+    Object.assign(el.style, { left: c.x + "px", top: c.y + "px", width: c.w + "px", height: c.h + "px" });
+    el.innerHTML = `<div class="n"><span><span class="st"></span>${c.name}</span><i></i></div><div class="t">${c.tech}</div><div class="d"></div>`;
+    stage.appendChild(el);
+  }
+  const hub = document.createElement("div"); hub.id = "hub";
+  Object.assign(hub.style, { left: "655px", top: "385px", width: "130px", height: "135px" });
+  hub.innerHTML = `<div class="lbl">core</div><div class="big" id="hub-st">idle</div><div class="counts" id="hub-c"></div><div class="thought" id="hub-t"></div>`;
+  stage.appendChild(hub);
+})();
+
+/* ---------- pipes: orthogonal routes with rounded elbows ---------- */
+function route(pts, r = 9) {
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1], [x, y] = pts[i], [nx, ny] = pts[i + 1];
+    const a = Math.min(r, Math.hypot(x - px, y - py) / 2), b = Math.min(r, Math.hypot(nx - x, ny - y) / 2);
+    const ux = Math.sign(x - px), uy = Math.sign(y - py), vx = Math.sign(nx - x), vy = Math.sign(ny - y);
+    d += ` L${x - ux * a},${y - uy * a} Q${x},${y} ${x + vx * b},${y + vy * b}`;
+  }
+  const [lx, ly] = pts[pts.length - 1];
+  return d + ` L${lx},${ly}`;
+}
+const PIPES = {
+  in_api:     [[320, 60], [338, 60], [338, 14], [720, 14], [720, 30]],
+  api_queue:  [[600, 100], [560, 100]],
+  queue_core: [[460, 170], [460, 212], [565, 212], [565, 262]],
+  llm_core:   [[980, 170], [980, 212], [875, 212], [875, 262]],
+  core_out:   [[960, 452], [1120, 452]],
+  core_log:   [[720, 670], [720, 730]],
+  core_db:    [[480, 452], [460, 452], [460, 730]],
+  out_fb:     [[1120, 800], [1080, 800]],
+  fb_db:      [[980, 870], [980, 886], [460, 886], [460, 870]],
+  // inner ring (inside the core)
+  r_claim_parse:   [[630, 306], [655, 306]],
+  r_parse_extract: [[785, 306], [810, 306]],
+  r_extract_ground:[[875, 350], [875, 385]],
+  r_ground_compare:[[875, 520], [875, 560]],
+  r_compare_gate:  [[810, 606], [785, 606]],
+  r_gate_sum:      [[655, 606], [630, 606]],
+  r_sum_persist:   [[565, 560], [565, 520]],
+};
+// decorative traces from the die edge (chip package feel)
+const TRACES = [
+  [[0, 300], [8, 300]], [[0, 330], [8, 330]], [[0, 600], [8, 600]], [[1440, 300], [1432, 300]], [[1440, 600], [1432, 600]],
+  [[340, 450], [340, 690], [470, 690]], [[1100, 230], [1100, 690], [970, 690]], [[340, 250], [470, 250]], [[1100, 210], [970, 210]],
+];
+const svg = $("#pipes");
+const pathEls = {};
+function addPath(d, cls) { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", cls); svg.appendChild(p); return p; }
+const style = document.createElementNS(NS, "style");
+style.textContent = `
+  .trace{fill:none;stroke:#e9ebef;stroke-width:2}
+  .pipe-o{fill:none;stroke:var(--pipe-out);stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+  .pipe-i{fill:none;stroke:var(--pipe-in);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;transition:stroke .3s}
+  .pipe-i.lit{stroke:#c7d3ff}
+  .pkt{fill:var(--accent)} .pkt-g{fill:var(--accent);opacity:.18}
+  .pkt.warn{fill:var(--warn)} .pkt.err{fill:var(--bad)}`;
+svg.appendChild(style);
+TRACES.forEach((t) => addPath(route(t, 6), "trace"));
+for (const [k, pts] of Object.entries(PIPES)) { const d = route(pts); addPath(d, "pipe-o"); pathEls[k] = addPath(d, "pipe-i"); }
+
+function flow(key, { dur = 520, kind = "" } = {}) {
+  const p = pathEls[key]; if (!p) return Promise.resolve();
+  p.classList.add("lit");
+  const len = p.getTotalLength();
+  const g = document.createElementNS(NS, "circle"); g.setAttribute("r", 9); g.setAttribute("class", "pkt-g");
+  const c = document.createElementNS(NS, "circle"); c.setAttribute("r", 4.5); c.setAttribute("class", "pkt " + kind);
+  svg.append(g, c);
+  const t0 = performance.now(), d = Math.max(dur, len * 2.2);
+  return new Promise((res) => {
+    (function step(t) {
+      const k = Math.min(1, (t - t0) / d), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      const pt = p.getPointAtLength(e * len);
+      [g, c].forEach((n) => { n.setAttribute("cx", pt.x); n.setAttribute("cy", pt.y); });
+      if (k < 1) requestAnimationFrame(step);
+      else { g.remove(); c.remove(); setTimeout(() => p.classList.remove("lit"), 600); res(); }
+    })(t0);
+  });
+}
+
+/* ---------- state helpers ---------- */
+function hot(id, cls = "hot") { const el = $("#" + id); el.classList.remove("hot", "warn", "err"); el.classList.add(cls); if (cls === "hot") setTimeout(() => el.classList.remove("hot"), 900); }
+function setCell(id, status, detail, ms) {
+  const el = $("#cell-" + id); if (!el) return;
+  el.classList.remove("hot", "ok", "warn", "err", "skip");
+  el.classList.add({ ok: "ok", warn: "warn", error: "err", skipped: "skip", running: "hot", hot: "hot" }[status] || "ok");
+  if (detail != null) $(".d", el).textContent = detail;
+  if (ms != null) $(".n i", el).textContent = ms < 1 ? "<1ms" : ms >= 10000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms) + "ms";
+}
+function lightTables(...t) { t.forEach((x) => $(`#db [data-t="${x}"]`)?.classList.add("lit")); }
+function kv(id, label, val) { $("#" + id).innerHTML = `${label} <b>${esc(val)}</b>`; }
+
+/* ---------- JSON Patch (RFC 6902 subset) for STATE_DELTA ---------- */
+function applyPatch(doc, ops) {
+  for (const op of ops) {
+    const parts = op.path.split("/").slice(1).map((k) => k.replace(/~1/g, "/").replace(/~0/g, "~"));
+    let o = doc;
+    for (const k of parts.slice(0, -1)) o = o[k] ??= {};
+    const last = parts.at(-1);
+    if (op.op === "remove") delete o[last]; else o[last] = op.value;
+  }
+}
+
+/* ---------- live waiting counter ---------- */
+let waitTimer = null;
+function startWait(label) {
+  stopWait(); const t0 = Date.now();
+  const tick = () => {
+    const sec = Math.round((Date.now() - t0) / 1000);
+    kv("llm-state", "state", `${label} · ${sec}s`);
+    if (sec >= 3) $("#hub-t").textContent = sec > 75 ? `No answer from the model for ${sec}s. Check the worker log.` : `Waiting for the model… ${sec}s`;
+    if (sec > 75) hot("llm", "warn");
+  };
+  tick(); waitTimer = setInterval(tick, 1000);
+}
+function stopWait() { if (waitTimer) { clearInterval(waitTimer); waitTimer = null; } }
+function countdown(seconds, label) {
+  stopWait(); let left = seconds; hot("llm", "warn");
+  const tick = () => { kv("llm-state", "state", `${label} · retry in ${left}s`); $("#hub-t").textContent = `${label}. Retrying in ${left}s.`; left = Math.max(0, left - 1); };
+  tick(); waitTimer = setInterval(tick, 1000);
+}
+
+/* ---------- stage text from the STATE_DELTA detail ---------- */
+function stageText(stage, d = {}) {
+  switch (stage) {
+    case "claim": return `attempt ${d.attempt}/${d.max_attempts}`;
+    case "parse": return `${d.sections} sections`;
+    case "extract":
+      if (String(d.extractor || "").startsWith("agent")) return `${d.requirements} found · ${d.steps} steps · ${d.tool_calls} tools${d.cross_check_added ? ` · +${d.cross_check_added} cross-check` : ""}`;
+      return d.llm_error ? `LLM ${d.llm_error.status ?? "error"} → rules · ${d.requirements} found` : `${d.requirements} found · ${d.extractor}`;
+    case "ground": return d.reason ? "skipped (rules)" : d.note ? `${d.checked} quotes · ${d.ungrounded} rejected → fixed` : `${d.checked} quotes · ${d.ungrounded} not found`;
+    case "compare": return `${d.met} met · ${d.not_met} not met`;
+    case "gate":
+      if (!d._review) return `${d.sent_to_human} → human (<${d.threshold})`;
+      if (d.round === 2) {
+        const reviewed = d.answered == null
+          ? `${d.items} ${d.items === 1 ? "item" : "items"}` : `${d.answered}/${d.items} answered`;
+        return `second check · ${reviewed} · ${d.changed ?? 0} changed`;
+      }
+      return `reviewer answered ${d.answered}/${d.items}`;
+    case "summarize": return String(d.status || "").replace("_", " ");
+    case "persist": return `${d.findings} findings saved`;
+    default: return "";
+  }
+}
+const RING_IN = { parse: "r_claim_parse", extract: "r_parse_extract", ground: "r_extract_ground", compare: "r_ground_compare", gate: "r_compare_gate", summarize: "r_gate_sum", persist: "r_sum_persist" };
+
+/* ---------- thinking pane: built directly from AG-UI message / reasoning / tool-call events ---------- */
+const T = { card: null, step: 0, texts: {}, reasons: {}, calls: {} };
+function showTab(which) {
+  $("#tab-think").classList.toggle("on", which === "think"); $("#tab-find").classList.toggle("on", which === "find");
+  $("#thinkbd").classList.toggle("on", which === "think"); $("#outbd").classList.toggle("on", which === "find");
+  $("#outbd").parentElement.scrollTop = which === "find" ? 0 : $("#outbd").parentElement.scrollHeight;
+}
+function thinkAppend(el) { const bd = $("#thinkbd"); bd.querySelector(".empty")?.remove(); bd.appendChild(el); el.scrollIntoView({ block: "nearest" }); }
+function newCard() {
+  T.step++; const el = document.createElement("div"); el.className = "step";
+  el.innerHTML = `<div class="sh"><span>step ${T.step}</span><span class="meta">waiting for model…</span></div><div class="body"></div>`;
+  thinkAppend(el); T.card = el; T.cardStart = Date.now(); $("#think-n").textContent = T.step; return el;
+}
+function cardBody() { return $(".body", T.card || newCard()); }
+function cardMeta(text) { if (T.card) $(".meta", T.card).textContent = text; }
+function cardNote(title, text, extra = "") {
+  // A notice about the current model call goes at the top of that step's card.
+  const el = document.createElement("div"); el.className = "step harness"; el.style.margin = "0 0 6px";
+  el.innerHTML = `<div class="sh"><span>${esc(title)}</span></div><div class="th">${esc(text)}</div>${extra}`;
+  cardBody().prepend(el); el.scrollIntoView({ block: "nearest" });
+}
+function note(title, text, cls = "harness", extra = "") {
+  const el = document.createElement("div"); el.className = "step " + cls;
+  el.innerHTML = `<div class="sh"><span>${esc(title)}</span></div><div class="th">${esc(text)}</div>${extra}`;
+  thinkAppend(el);
+}
+function itemStr(it) {
+  const where = it.anchor ? ` · ${String(it.anchor).replace("Section ", "§")}` : "";
+  if (it.kind === "coverage_limit") return `${LINES[it.line] ?? it.line} ${String(it.basis ?? "").replace("_", " ")} ${it.amount != null ? money(it.amount) : "?"}${where}`;
+  if (it.kind === "carrier_rating") return `A.M. Best ${it.min_rating ?? "?"}${where}`;
+  if (it.kind === "admitted_carrier") return `${/risk retention/i.test(it.quote ?? "") ? "No risk retention groups" : it.state ? "Admitted in " + it.state : "Admitted carrier"}${where}`;
+  if (it.kind === "notice_of_cancellation") return it.days != null ? `${it.days} days' notice${where}` : `notice of cancellation (days missing)${where}`;
+  return `${KINDS[it.kind] ?? it.kind}${it.line && it.line !== "any" ? " · " + (LINES[it.line] ?? it.line) : ""}${where}`;
+}
+const argStr = (a) => Object.entries(a || {}).filter(([, v]) => v !== null && v !== undefined && v !== "")
+  .map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(v.length > 70 ? v.slice(0, 70) + "…" : v) : JSON.stringify(v)}`).join(", ");
+
+/* ---------- event log (mini) + full log drawer ---------- */
+let allEvents = [];
+const NOISY = new Set(["TOOL_CALL_ARGS", "TEXT_MESSAGE_CONTENT", "REASONING_MESSAGE_CONTENT", "STEP_FINISHED", "TOOL_CALL_END", "TEXT_MESSAGE_END", "REASONING_MESSAGE_END", "REASONING_END"]);
+function logEvent(ev, id) {
+  allEvents.push({ id, ev });
+  if (!NOISY.has(ev.type)) {
+    const bd = $("#logbd"); if (bd.textContent === "waiting…") bd.innerHTML = "";
+    const line = document.createElement("div");
+    const extra = ev.stepName || ev.toolCallName || ev.name || (ev.type === "STATE_DELTA" ? ev.delta?.[0]?.path : "") || "";
+    line.className = ev.type === "RUN_ERROR" ? "e" : String(ev.name || "").startsWith("harness") ? "w" : "";
+    line.innerHTML = `#${id} <b>${esc(ev.type)}</b> ${esc(extra)}`;
+    bd.prepend(line); while (bd.children.length > 7) bd.lastChild.remove();
+  }
+  if ($("#drawer").classList.contains("open")) renderDrawer();
+}
+function renderDrawer() {
+  $("#dmeta").textContent = `${allEvents.length} AG-UI events · ${$("#rid").textContent}`;
+  $("#dbody").innerHTML = allEvents.map(({ id, ev }) => {
+    const { type, timestamp, ...rest } = ev;
+    const cls = type === "RUN_ERROR" ? "error" : String(ev.name || "").startsWith("harness") ? "warn" : "";
+    return `<div class="ev ${cls}"><div class="eh"><span>#${id}</span><b>${esc(type)}</b><span></span><span></span><span>${timestamp ? esc(new Date(timestamp).toLocaleTimeString()) : ""}</span></div><pre>${esc(JSON.stringify(rest, null, 2))}</pre></div>`;
+  }).join("");
+}
+
+/* ---------- AG-UI event handling ---------- */
+let state = {}, currentId = null, es = null, runOver = false;
+const q = []; let busy = false;
+function enqueue(ev, id) { if (id) lastSeen = Math.max(lastSeen, id); q.push([ev, id]); if (!busy) pump(); }
+async function pump() { busy = true; while (q.length) { const [ev, id] = q.shift(); try { await handle(ev, id); } catch (e) { console.error(e, ev); } } busy = false; }
+
+async function handle(ev, id) {
+  logEvent(ev, id);
+  flow("core_log", { dur: 250 });
+  switch (ev.type) {
+    case "RUN_STARTED":
+      kv("q-state", "state", "locked by a worker"); lightTables("agui_events"); $("#hub").classList.add("spin"); $("#hub-st").textContent = "running";
+      await flow("queue_core", { dur: 400 }); hot("core"); return;
+    case "STATE_SNAPSHOT": state = ev.snapshot; return;
+    case "STATE_DELTA": {
+      applyPatch(state, ev.delta);
+      for (const op of ev.delta) {
+        const m = /^\/pipeline\/(\w+)$/.exec(op.path); if (!m) continue;
+        const v = op.value || {}; let stage = m[1];
+        if (v.status === "running") continue;
+        if (stage === "review") { if (v.status === "skipped") continue; stage = "gate"; v.detail = { ...v.detail, _review: true }; }
+        if (stage === "audit") { const d = v.detail || {}; setCell("compare", v.status === "skipped" ? "ok" : v.status, `${lastCompare} · audit ${d.ok ? `+${d.added}` : d.skipped ? "off" : "failed"}`); continue; }
+        if (stage === "verify") { const d = v.detail || {}; setCell("gate", v.status === "skipped" ? "ok" : v.status, d.ok ? `answers checked · ${d.concerns} questioned` : `answers not checked (${d.skipped || "model failed"})`); continue; }
+        if (stage === "report") { setCell("summarize", "ok", `${lastSummary} · report: ${String(v.detail?.source || "").split(" ")[0]}`); continue; }
+        setCell(stage, v.status, stageText(stage, v.detail), v.ms);
+        if (stage === "compare") lastCompare = stageText(stage, v.detail);
+        if (stage === "summarize") { lastSummary = stageText(stage, v.detail); $("#hub-st").textContent = String(v.detail?.status || "").replace("_", " "); hubCounts(v.detail || {}); $("#hub-t").textContent = ""; }
+        if (stage === "persist") { lightTables("requirements", "findings"); kv("q-state", "state", "done · lock released"); }
+        if (stage === "extract" && v.detail?.llm_error) { const e = v.detail.llm_error; kv("llm-state", "state", `failed${e.status ? " · " + e.status : ""} → rules`); hot("llm", "err"); if (e.hint) note("LLM error", e.hint, "harness"); }
+      }
+      return;
+    }
+    case "STEP_STARTED": {
+      const name = ev.stepName;
+      if (name === "agent.model") {
+        newCard(); hot("llm"); startWait(`thinking · step ${T.step}`);
+        setCell("extract", "hot", `step ${T.step} · thinking`); flow("llm_core", { dur: 300 }); return;
+      }
+      if (name === "agent.tools") { setCell("extract", "hot", `step ${T.step} · running tools`); return; }
+      if (name === "report") { setCell("summarize", "hot", "writing the report…"); return; }
+      if (name === "audit") { setCell("compare", "hot", "audit model reading the contract…"); return; }
+      if (name === "verify") { setCell("gate", "hot", "a model is checking the answers…"); return; }
+      if (name === "review") { setCell("gate", "warn", "paused · waiting for a reviewer"); $("#hub-st").textContent = "awaiting human"; return; }
+      setCell(name, "running");
+      if (RING_IN[name]) await flow(RING_IN[name], { dur: 260 });
+      if (name === "persist") flow("core_db");
+      return;
+    }
+    case "STEP_FINISHED":
+      if (ev.stepName === "agent.model") { stopWait(); cardMeta(`${((Date.now() - T.cardStart) / 1000).toFixed(1)}s`); kv("llm-state", "state", `answered · step ${T.step}`); }
+      return;
+    case "TEXT_MESSAGE_START": {
+      stopWait(); const el = document.createElement("div"); el.className = "th"; cardBody().prepend(el);
+      T.texts[ev.messageId] = el; return;
+    }
+    case "TEXT_MESSAGE_CONTENT": {
+      const el = T.texts[ev.messageId] || (T.texts[ev.messageId] = cardBody().appendChild(Object.assign(document.createElement("div"), { className: "th" })));
+      el.textContent += ev.delta; $("#hub-t").textContent = el.textContent.slice(-160); return;
+    }
+    case "REASONING_MESSAGE_START": {
+      stopWait(); const d = document.createElement("details"); d.innerHTML = `<summary>model reasoning</summary><div class="rs"></div>`;
+      cardBody().prepend(d); T.reasons[ev.messageId] = $(".rs", d); return;
+    }
+    case "REASONING_MESSAGE_CONTENT": { const el = T.reasons[ev.messageId]; if (el) el.textContent += ev.delta; return; }
+    case "TOOL_CALL_START": {
+      stopWait(); const el = document.createElement("div"); el.className = "call";
+      el.innerHTML = `→ <span class="nm">${esc(ev.toolCallName)}</span>(<span class="args"></span>)<span class="res">…</span>`;
+      cardBody().appendChild(el); T.calls[ev.toolCallId] = { el, args: "", name: ev.toolCallName };
+      setCell("extract", "hot", `step ${T.step} · ${ev.toolCallName.replace(/_requirements?/, "")}`); return;
+    }
+    case "TOOL_CALL_ARGS": { const c = T.calls[ev.toolCallId]; if (!c) return; c.args += ev.delta; $(".args", c.el).textContent = c.args.length > 160 ? c.args.slice(0, 160) + "…" : c.args; return; }
+    case "TOOL_CALL_END": {
+      const c = T.calls[ev.toolCallId]; if (!c) return;
+      try {
+        const a = JSON.parse(c.args || "{}");
+        if (typeof a.items === "string") { try { a.items = JSON.parse(a.items); } catch { /* shown raw */ } }   // tool accepts both
+        if (Array.isArray(a.items)) {
+          $(".args", c.el).textContent = `${a.items.length} items`;
+          const ul = document.createElement("div"); ul.className = "items";
+          ul.innerHTML = a.items.map((it, i) => `<div>${i + 1}. ${esc(itemStr(it))}</div>`).join("");
+          $(".args", c.el).after(ul);
+        } else $(".args", c.el).textContent = argStr(a);
+      } catch { /* keep raw */ }
+      return;
+    }
+    case "TOOL_CALL_RESULT": {
+      const c = T.calls[ev.toolCallId]; const r = String(ev.content ?? "");
+      const status = /(REJECTED|^ERROR|^HARNESS|ALREADY RECORDED)/m.test(r) ? "warn" : "ok";
+      if (c) { c.el.classList.add(status); $(".res", c.el).textContent = "← " + (r.length > 600 ? r.slice(0, 600) + "…" : r); }
+      if (c?.name?.startsWith("record_requirement")) {
+        const rej = (r.match(/REJECTED/g) || []).length, ok = (r.match(/(^|: )OK /gm) || []).length;
+        setCell("ground", rej ? "warn" : "hot", rej ? `${ok} verified · ${rej} rejected → back to agent` : `${ok || 1} quote${ok > 1 ? "s" : ""} verified`);
+      }
+      if (c?.name === "check_requirements") setCell("compare", "hot", "agent asked the checker");
+      return;
+    }
+    case "CUSTOM": return custom(ev.name, ev.value);
+    case "RUN_FINISHED": {
+      stopWait(); finish(); $("#hub").classList.remove("spin");
+      const r = await (await fetch(`/reviews/${currentId}`)).json();
+      // A replayed stream ends at each run's end: if a later run exists (the review was resumed), follow it.
+      if (["queued", "processing"].includes(r.status)) { follow(currentId, id); return; }
+      if (ev.result?.status === "awaiting_human" && r.status !== "awaiting_human") { follow(currentId, id); return; }
+      await flow("core_out"); hot("out", r.status === "awaiting_human" ? "warn" : "hot");
+      render(r); showTab("find"); return;
+    }
+    case "RUN_ERROR": {
+      stopWait(); hot("queue", "err");
+      if (ev.code === "cancelled") { finish(); stopWait(); $$(".cell.hot").forEach((c) => c.classList.remove("hot")); $("#hub-t").textContent = ""; $("#hub").classList.remove("spin"); $("#hub-st").textContent = "cancelled"; kv("q-state", "state", "cancelled"); $("#outbd").innerHTML = `<div class="f"><span class="pill needs_human">cancelled</span><div class="why">${esc(ev.message)}</div></div>`; showTab("find"); return; }
+      if (ev.code === "dead") { finish(); $("#hub").classList.remove("spin"); $("#hub-st").textContent = "failed"; $("#outbd").innerHTML = `<div class="f"><span class="pill not_met">failed</span><div class="why">${esc(ev.message)}</div></div>`; showTab("find"); }
+      else { note("attempt failed", `${ev.message} · the job is queued for another attempt`, "harness"); kv("q-state", "state", "retry scheduled"); }
+      return;
+    }
+  }
+}
+
+function custom(name, v) {
+  switch (name) {
+    case "harness.rate_limited":
+      cardNote("harness · rate limited", `The model was rate-limited. Retrying in ${v.retry_in_s}s (attempt ${v.attempt}/${v.max_attempts}).`,
+        v.error ? `<div class="call warn"><span class="res">${esc(v.error)}</span></div>` : "");
+      countdown(v.retry_in_s, "rate limited"); setCell("extract", "warn", `step ${T.step} · rate limited`); return;
+    case "harness.repetition_retry": cardNote("harness · retry", "Asked the same model once more, told to stop re-checking and make the tool call now."); return;
+    case "harness.repetition":
+      cardNote("harness · repetition stopped", v.during_self_review
+        ? `The model kept repeating "${v.repeated}" (${v.times}×) during self-review. Stopped it and kept what was recorded.`
+        : `The model kept repeating "${v.repeated}" (${v.times}×). Stopped the call.`);
+      setCell("extract", "warn", `step ${T.step} · repetition stopped`); return;
+    case "harness.model_timeout": cardNote("harness · model timeout", `The model didn't answer within ${v.seconds}s.`); return;
+    case "harness.model_fallback":
+      cardNote("harness · model fallback", `${v.from} failed. Switching to ${v.to} for the rest of this run.`,
+        `<div class="call warn"><span class="res">${esc(v.error)}</span></div>`);
+      kv("llm-state", "state", `fallback → ${v.to}`); hot("llm", "warn"); return;
+    case "harness.pacing": kv("llm-state", "state", `pacing · ${v.sleep_s}s between calls`); return;
+    case "harness.budget_warning": note("harness · budget", `Only ${v.model_calls_left} model calls left. The agent was told to record what's missing and finish.`); return;
+    case "harness.loop_blocked": note("harness · loop blocked", `Blocked a third identical ${v.tool} call.`); return;
+    case "harness.tool_error": note("harness · tool error", v.error); return;
+    case "harness.time_budget": note("harness · time budget", `Stopped after ${v.seconds}s.`); return;
+    case "harness.plan": cardNote("plan", "The agent listed every obligation by section first (no tools). Next call records the plan in one batch."); return;
+    case "harness.resumed":
+      note("resumed after a crash", `A previous attempt had already recorded ${v.requirements} requirement(s) and ${v.flags} flag(s). They were kept; the agent only adds what's missing.`, "harness"); return;
+    case "harness.circuit_open":
+      cardNote("harness · circuit open", `${v.model} failed ${v.failures} times in a row recently, so it is skipped for ${v.retry_in_s}s.`, v.last_error ? `<div class="call warn"><span class="res">${esc(v.last_error)}</span></div>` : "");
+      kv("llm-state", "state", `skipping ${v.model}`); return;
+    case "harness.cancelled": note("cancelled", "Stopped before the next model call."); return;
+    case "review.awaiting_human":
+      note("paused for a reviewer", `${v.items.length} item(s) need a person. The run is saved in a LangGraph checkpoint and continues from here when you answer (Findings tab).`, "harness");
+      kv("q-state", "state", "paused · awaiting human"); return;
+    case "review.resumed":
+      T.card = null; note("resumed", `A reviewer answered ${v.answers} item(s). Continuing from the checkpoint: no stage before the review runs again.`);
+      return;
+    case "harness.cross_check":
+      note("harness · coverage cross-check", v.missed_by_agent
+        ? `The rules cross-check found ${v.missed_by_agent} requirement(s) the agent missed. They are added for a human: ${v.missed.join("; ")}`
+        : `The rules cross-check found nothing the agent missed (${v.agent_found} requirements).`, v.missed_by_agent ? "harness" : "");
+      return;
+    case "agent.summary": {
+      kv("llm-state", "state", `done · ${v.steps} steps · ${v.tokens} tok · ${v.stop_reason}`); hot("llm", v.stop_reason === "finished" ? "hot" : "warn");
+      note("agent finished", v.notes || "(no notes)", "",
+        `<div class="call">model: <b>${esc((v.models_used || [v.model]).join(" → "))}</b><br>stop: <b>${esc(v.stop_reason)}</b> · ${v.steps} steps · ${v.tool_calls} tool calls · ${v.tokens} tokens · ${v.requirements} recorded · ${v.rejected} rejected · ${v.cross_check_added} added by cross-check · ${(v.flags || []).length} flagged · ${v.seconds}s · cost ${v.cost_usd == null ? "unknown" : "$" + Number(v.cost_usd).toFixed(4)}${v.resumed_from ? ` · resumed with ${v.resumed_from}` : ""}${(v.report?.open_questions || []).length ? `<br>open questions: ${esc(v.report.open_questions.join("; "))}` : ""}</div>`);
+      return;
+    }
+  }
+}
+
+function hubCounts(s) {
+  $("#hub-c").innerHTML = `<span class="c-ok"><b>${s.met ?? 0}</b>met</span><span class="c-bad"><b>${s.not_met ?? 0}</b>not</span><span class="c-warn"><b>${s.needs_human ?? 0}</b>human</span>`;
+}
+
+/* ---------- SSE: one EventSource per review; AG-UI events arrive as they happen ---------- */
+function finish() { if (es) { es.close(); es = null; } $("#run").disabled = false; $("#cancel").hidden = true; }
+let lastSeen = 0;
+function follow(id, after = 0) {
+  currentId = id; if (es) es.close();
+  es = new EventSource(`/reviews/${id}/stream${after ? `?after=${after}` : ""}`);
+  Object.assign($("#cancel"), { hidden: false, disabled: false, textContent: "cancel" });
+  $("#health").innerHTML = `<span class="led on"></span>sse connected`;
+  runOver = false;
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "RUN_FINISHED" || (ev.type === "RUN_ERROR" && (ev.code === "dead" || ev.code === "cancelled"))) {
+      runOver = true; es.close(); es = null;            // close first, so the server's end of stream is not an error
+      $("#health").innerHTML = `<span class="led"></span>sse closed · run over`;
+    }
+    enqueue(ev, Number(m.lastEventId));
+  };
+  es.onerror = () => {
+    // EventSource reconnects by itself and resends Last-Event-ID; the server answers 204 once the run is over.
+    if (runOver) return;
+    $("#health").innerHTML = es && es.readyState === EventSource.CLOSED ? `<span class="led"></span>sse closed` : `<span class="led"></span>sse reconnecting…`;
+  };
+}
+
+function reset() {
+  finish(); stopWait(); state = {}; allEvents = []; q.length = 0; lastSeen = 0;
+  Object.assign(T, { card: null, step: 0, texts: {}, reasons: {}, calls: {} });
+  $$(".cell").forEach((c) => { c.className = "cell" + (c.classList.contains("decide") ? " decide" : ""); $(".d", c).textContent = ""; $(".n i", c).textContent = ""; });
+  $$("#db [data-t]").forEach((s) => s.classList.remove("lit"));
+  $$(".blk").forEach((b) => b.classList.remove("hot", "warn", "err"));
+  $("#logbd").innerHTML = "<div>waiting…</div>"; $("#dbody").innerHTML = `<div class="empty">waiting for events…</div>`;
+  $("#hub-st").textContent = "idle"; $("#hub-c").innerHTML = ""; $("#hub-t").textContent = ""; $("#hub").classList.remove("spin");
+  kv("q-state", "state", "idle"); kv("llm-state", "state", "idle");
+  $("#outbd").innerHTML = `<div class="empty">waiting for the engine…</div>`;
+  $("#thinkbd").innerHTML = `<div class="empty">waiting for the agent…</div>`;
+  $("#think-n").textContent = ""; $("#find-n").textContent = ""; showTab("think");
+}
+
+/* ---------- output port ---------- */
+const LINES = { general_liability: "General Liability", tech_eo: "Tech E&O", cyber: "Cyber", dno: "D&O", epl: "EPL", auto: "Auto", workers_comp: "Workers' Comp", umbrella: "Umbrella", any: "Carrier" };
+const KINDS = { additional_insured: "Additional insured", waiver_of_subrogation: "Waiver of subrogation", primary_noncontributory: "Primary & non-contributory", carrier_rating: "A.M. Best rating", admitted_carrier: "Admitted carrier", notice_of_cancellation: "Notice of cancellation", other: "Other" };
+function describe(f) {
+  const r = f.required || {}, line = LINES[f.line] ?? f.line;
+  if (f.kind === "coverage_limit") return `${line} · ${r.floor ? "at least " : ""}${money(r.amount)} ${String(r.basis || "").replace("_", " ")}`;
+  if (f.kind === "carrier_rating") return `A.M. Best ${r.min_rating}${r.min_size ? " " + r.min_size : ""} or better`;
+  if (f.kind === "admitted_carrier") return r.no_rrg ? "No risk retention groups" : r.state ? `Admitted carrier in ${r.state}` : "Admitted carrier";
+  if (f.kind === "notice_of_cancellation") return `${r.days} days' notice of cancellation`;
+  if (f.kind === "other") return `${f.line === "any" ? "" : line + " · "}${r.description ?? "other requirement"}`;
+  return f.line === "any" ? KINDS[f.kind] : `${KINDS[f.kind] ?? f.kind} · ${line}`;
+}
+let fbCount = 0, lastSummary = "", lastCompare = "";
+function reportCard(rep) {
+  if (!rep) return "";
+  const ul = (xs) => xs && xs.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="kv">none</p>`;
+  return `<div class="rep"><h4>Report <small>${esc(rep.source)} · wording only, verdicts by code</small></h4>
+    <p>${esc(rep.summary)}</p>
+    <b class="kv">gaps</b>${ul(rep.gaps)}<b class="kv">still open</b>${ul(rep.open)}
+    ${rep.email ? `<details><summary class="kv">draft email to the client</summary><pre>${esc(rep.email)}</pre></details>` : ""}</div>`;
+}
+function render(r) {
+  const s = r.summary || {}, bd = $("#outbd");
+  if (r.status === "failed") { bd.innerHTML = `<div class="f"><span class="pill not_met">failed</span><div class="why">${esc(r.error)}</div></div>`; return; }
+  if (r.status === "awaiting_human") return renderReview(r);
+  hubCounts(s); $("#find-n").textContent = r.findings.length;
+  const order = { not_met: 0, needs_human: 1, met: 2, dismissed: 3 };
+  bd.innerHTML = `
+    <div class="tiles"><div class="tile"><b class="c-ok">${s.met ?? 0}</b>met</div><div class="tile"><b class="c-bad">${s.not_met ?? 0}</b>not met</div><div class="tile"><b class="c-warn">${s.needs_human ?? 0}</b>human</div></div>
+    ${reportCard(r.report)}
+    <div class="meta">${s.dismissed ? `${s.dismissed} dismissed by the reviewer (not counted) · ` : ""}${esc(r.status)} · ${esc(r.extractor)} · ${esc(r.prompt_version)}${s.tokens ? ` · ${s.tokens} tok` : ""}${"cost_usd" in s ? ` · ${s.cost_usd == null ? "cost unknown" : "$" + Number(s.cost_usd).toFixed(4)}` : ""}${s.note ? " · " + esc(s.note) : ""}</div>
+    ${(s.flags || []).map((f) => `<div class="flag"><b>Flagged by agent · ${esc(f.anchor)}${s.reviewed_by_human ? " · seen by reviewer" : ""}</b><br>${esc(f.reason)}</div>`).join("")}
+    ${[...r.findings].sort((a, b) => order[a.status] - order[b.status]).map((f) => `
+      <div class="f ${f.status === "dismissed" ? "dismissed" : ""}">
+        <div class="row"><span class="pill ${f.status}">${f.status.replace("_", " ")}</span><span class="req">${esc(describe(f))}</span>${f.rule ? `<span class="rule" title="decision rule">${esc(f.rule)}</span>` : ""}</div>
+        <div class="why">${esc(f.reason)}</div>
+        <div class="more"><b>${esc(f.contract_citation.anchor)}</b> · <q>${esc(f.contract_citation.text)}</q><br>${esc(f.policy_citation ?? "")} · conf ${Number(f.confidence).toFixed(2)}
+          <div class="fbk">wrong? → <select data-fid="${f.finding_id}"><option value="">—</option><option value="met">met</option><option value="not_met">not met</option><option value="needs_human">needs human</option></select><span></span></div>
+        </div>
+      </div>`).join("")}`;
+  $$(".f", bd).forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("select")) el.classList.toggle("open"); }));
+  $$(".fbk select", bd).forEach((sel) => sel.addEventListener("change", async () => {
+    if (!sel.value) return;
+    const res = await fetch(`/reviews/${r.id}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ finding_id: sel.dataset.fid, corrected_status: sel.value, reviewer: "demo" }) });
+    sel.nextElementSibling.textContent = res.ok ? "saved" : "error";
+    if (res.ok) { await flow("out_fb"); hot("fb"); kv("fb-state", "saved", ++fbCount); await flow("fb_db"); lightTables("feedback"); }
+  }));
+}
+
+/* ---------- human review: the run is paused at the review step until these are answered ---------- */
+const CHOICES = [["met", "met"], ["not_met", "not met"], ["not_a_requirement", "not a requirement"], ["needs_human", "leave open"]];
+function renderReview(r) {
+  const p = r.pending_review || { items: [], flags: [] }, bd = $("#outbd");
+  Object.assign($("#cancel"), { hidden: false, disabled: false, textContent: "cancel" });
+  $("#hub-st").textContent = "awaiting human"; $("#find-n").textContent = p.items.length;
+  bd.innerHTML = `
+    <div class="rv"><h4>${p.round === 2 ? "Second check" : "Needs a reviewer"} · ${p.items.length} item(s)</h4>
+      <div class="kv">${p.round === 2
+        ? "A model re-read your answers against the contract and the policy data and questions these. Keep your answer or change it; your answer stands either way."
+        : "The run is paused after the gate. Answer each item; the worker resumes from its checkpoint and the rules re-run with your answers."}</div>
+      ${(p.flags || []).map((f) => `<div class="flag"><b>Flagged by agent · ${esc(f.anchor)}</b><br>${esc(f.reason)}</div>`).join("")}
+      ${p.items.map((it) => `
+        <div class="it" data-i="${it.index}">
+          <div class="row"><span class="req">${esc(describe({ line: it.line, kind: it.kind, required: it.value }))}</span><span class="rule">${esc(it.rule)}</span></div>
+          <div class="q"><b>${esc(it.anchor)}</b> · “${esc(it.quote)}”</div>
+          ${it.source && it.source !== "agent" ? `<div class="kv">recorded by the ${esc(it.source)}: check the line and the wording</div>` : ""}
+          ${it.concern ? `<div class="flag"><b>Your answer: ${esc(String(it.previous).replace("_", " "))} · the check suggests: ${esc(String(it.suggested).replace("_", " "))}</b><br>${esc(it.concern)}</div>`
+                       : `<div class="why">${esc(it.reason)}</div>`}
+          <div class="ch">${CHOICES.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</div>
+          <input placeholder="note (optional)">
+        </div>`).join("")}
+      <button class="run go" id="resume" disabled>Submit answers · resume run</button><span class="kv" id="rv-msg"></span>
+    </div>`;
+  const ans = {};
+  if (p.round === 2) $$(".it", bd).forEach((el) => {          // start from the reviewer's previous answer
+    const it = p.items.find((x) => String(x.index) === el.dataset.i); const b = it && $(`.ch button[data-v="${it.previous}"]`, el);
+    if (b) { b.classList.add("on"); ans[el.dataset.i] = it.previous; }
+  });
+  if (p.round === 2) setTimeout(() => { $("#resume").disabled = Object.keys(ans).length === 0; });   // keeping an answer is a valid reply
+  $$(".it", bd).forEach((el) => $$(".ch button", el).forEach((b) => b.addEventListener("click", () => {
+    $$(".ch button", el).forEach((x) => x.classList.toggle("on", x === b)); ans[el.dataset.i] = b.dataset.v;
+    $("#resume").disabled = Object.keys(ans).length === 0;
+  })));
+  $("#resume").addEventListener("click", async () => {
+    const answers = $$(".it", bd).filter((el) => ans[el.dataset.i]).map((el) => ({ index: Number(el.dataset.i), decision: ans[el.dataset.i], note: $("input", el).value || undefined }));
+    $("#resume").disabled = true;
+    const res = await fetch(`/reviews/${r.id}/resume`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers, reviewer: "demo" }) });
+    const body = await res.json();
+    if (!res.ok) { $("#rv-msg").textContent = ` ${res.status} · ${body.error}`; $("#resume").disabled = false; return; }
+    $("#rv-msg").textContent = " queued · resuming…"; $("#run").disabled = true;
+    await flow("out_fb"); hot("api"); kv("api-state", "last", `202 · resume ${answers.length}`); await flow("api_queue"); hot("queue"); kv("q-state", "state", "resume queued"); lightTables("jobs");
+    showTab("think"); follow(r.id, lastSeen);
+  });
+}
+
+/* ---------- run ---------- */
+async function run() {
+  let policy; try { policy = JSON.parse($("#policy").value); } catch { alert("Policy is not valid JSON"); return; }
+  reset(); $("#run").disabled = true;
+  const res = await fetch("/reviews", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": "ui-" + crypto.randomUUID() }, body: JSON.stringify({ contract_text: $("#contract").value, policy, customer_ref: "demo-ui" }) });
+  const body = await res.json();
+  if (!res.ok) { $("#run").disabled = false; hot("api", "err"); kv("api-state", "last", `${res.status} rejected`); $("#outbd").innerHTML = `<div class="f"><span class="pill not_met">${res.status}</span><div class="why">${esc(JSON.stringify(body.details ?? body))}</div></div>`; showTab("find"); return; }
+  // POST answered 202: the review row and its job are stored; the worker picks it up from the queue.
+  $("#rid").textContent = "review " + body.id.slice(0, 8); history.replaceState(null, "", `#${body.id}`);
+  await flow("in_api"); hot("api"); kv("api-state", "last", `202 · ${$("#contract").value.length} chars`); lightTables("reviews");
+  await flow("api_queue"); hot("queue"); kv("q-state", "state", "queued"); lightTables("jobs");
+  follow(body.id);
+}
+async function load(file, target) { $(target).value = await (await fetch(`/samples/${file}`)).text(); }
+(async function init() {
+  try {
+    const h = await (await fetch("/health")).json();
+    $("#health").innerHTML = `<span class="led ${h.ok ? "on" : ""}"></span>api ${h.ok ? "online" : "down"}`;
+    $("#ver").textContent = h.version ? `v${h.version}` : "";
+  } catch { $("#health").innerHTML = `<span class="led"></span>api down`; }
+  const files = await (await fetch("/samples")).json(), name = (f) => f.replace(/\.(txt|json)$/, "").replaceAll("_", " ");
+  $("#contractSel").innerHTML = files.filter((f) => f.endsWith(".txt")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
+  $("#policySel").innerHTML = files.filter((f) => f.endsWith(".json")).map((f) => `<option value="${f}">${name(f)}</option>`).join("");
+  $("#contractSel").value = "msa_insurance_clause.txt"; $("#policySel").value = "policy_rrg.json";
+  await Promise.all([load($("#contractSel").value, "#contract"), load($("#policySel").value, "#policy")]);
+  $("#contractSel").addEventListener("change", (e) => load(e.target.value, "#contract"));
+  $("#policySel").addEventListener("change", (e) => load(e.target.value, "#policy"));
+  $("#run").addEventListener("click", run);
+  $("#cancel").addEventListener("click", async () => {
+    if (!currentId) return;
+    $("#cancel").disabled = true;
+    const res = await fetch(`/reviews/${currentId}/cancel`, { method: "POST" });
+    const body = await res.json().catch(() => ({}));
+    $("#cancel").textContent = res.status === 202 ? "cancelling…" : res.ok ? "cancelled" : String(body.error || res.status);
+    if (res.status === 409) $("#cancel").hidden = true;
+  });
+  $("#tab-think").addEventListener("click", () => showTab("think"));
+  $("#tab-find").addEventListener("click", () => showTab("find"));
+  $("#openlog").addEventListener("click", () => { renderDrawer(); $("#drawer").classList.add("open"); });
+  $("#closelog").addEventListener("click", () => $("#drawer").classList.remove("open"));
+  addEventListener("keydown", (e) => { if (e.key === "Escape") $("#drawer").classList.remove("open"); });
+  // Reload-safe: a review id in the URL hash replays its AG-UI stream from the start.
+  const fromHash = location.hash.slice(1);
+  if (/^[0-9a-f-]{36}$/i.test(fromHash)) { reset(); $("#rid").textContent = "review " + fromHash.slice(0, 8); $("#run").disabled = true; follow(fromHash); }
+})();
+</script>
+</body>
+</html>

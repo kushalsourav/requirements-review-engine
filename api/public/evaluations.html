@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluations · Requirements Review Engine</title>
+<style>
+  :root {
+    --ink: #17181b; --muted: #565b66; --line: #dcdee3; --plate: #f7f8fa;
+    --accent: #2443bd; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: #fff; font: 14px/1.5 Inter, system-ui, sans-serif; }
+  header { border-bottom: 1px solid var(--line); padding: 14px clamp(16px, 4vw, 48px); font-weight: 650; }
+  main { max-width: 1440px; margin: auto; padding: 28px clamp(16px, 4vw, 48px); }
+  h1 { font-size: 28px; margin: 0 0 18px; }
+  h2 { font-size: 17px; margin: 24px 0 8px; }
+  label { font-weight: 600; }
+  select, button { font: inherit; }
+  select { display: block; max-width: 100%; margin-top: 5px; border: 1px solid var(--line); border-radius: 5px; padding: 7px; background: var(--plate); }
+  a, button { color: var(--accent); }
+  button { padding: 0; border: 0; text-decoration: underline; background: transparent; cursor: pointer; }
+  .table { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 12px; vertical-align: top; white-space: nowrap; }
+  th { background: var(--plate); font-weight: 650; }
+  tbody tr + tr { border-top: 1px solid var(--line); }
+  .muted, small { color: var(--muted); }
+  small { display: block; }
+  code, pre { font-family: var(--mono); }
+  pre { padding: 14px; background: var(--plate); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  tbody th { background: #fff; }
+  summary { cursor: pointer; }
+  #status:empty { display: none; }
+</style>
+</head>
+<body>
+<header><a href="/">Requirements Review Engine</a></header>
+<main>
+  <h1>Evaluations</h1>
+  <p id="status" role="status">Loading evaluation runs…</p>
+  <div id="dashboard" hidden>
+    <label for="batch">Batch</label>
+    <select id="batch"></select>
+    <p id="batch-meta" class="muted"></p>
+    <h2 id="comparison-heading">Profile comparison</h2>
+    <div class="table" role="region" aria-labelledby="comparison-heading" tabindex="0">
+      <table>
+        <thead><tr>
+          <th scope="col">Profile</th><th scope="col">Trials</th><th scope="col">Recall</th><th scope="col">Precision</th>
+          <th scope="col">Line</th><th scope="col">Amount</th><th scope="col">Basis</th><th scope="col">Verdict accuracy</th>
+          <th scope="col">After review</th><th scope="col">Human recall</th><th scope="col">False alarms</th>
+          <th scope="col">Verify catches</th><th scope="col">Consistent cases</th>
+          <th scope="col">Steps / trial</th><th scope="col">Tokens / trial</th><th scope="col">Seconds / trial</th><th scope="col">USD / trial</th>
+        </tr></thead>
+        <tbody id="profiles"></tbody>
+      </table>
+    </div>
+    <details class="muted">
+      <summary>How metrics are calculated</summary>
+      <p>Recall and precision use one-to-one matches between quoted requirements and gold labels. Field accuracy uses matched items. Verdict accuracy includes missed obligations in its denominator. Human recall measures how many gold items requiring a person were routed to one. False alarms count all other items sent to review. Verify catches count injected mistakes flagged with the correct answer.</p>
+      <p>Consistency is the share of repeated cases with identical extracted outcomes and field errors across all trials. Resource averages appear when usage is available for each scored trial. Steps count agent steps and audit, verification, and report calls.</p>
+    </details>
+    <h2 id="trials-heading">Trials</h2>
+    <div class="table" role="region" aria-labelledby="trials-heading" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Case</th><th scope="col">Profile</th><th scope="col">Trial</th>
+          <th scope="col">Matched</th><th scope="col">Verdicts correct</th><th scope="col">Extractor</th><th scope="col">Details</th></tr></thead>
+        <tbody id="trials"></tbody>
+      </table>
+    </div>
+    <section id="trial-detail" hidden aria-labelledby="trial-heading">
+      <h2 id="trial-heading" tabindex="-1">Trial details</h2>
+      <pre id="trial-json"></pre>
+    </section>
+  </div>
+</main>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const add = (parent, tag, text) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  };
+  const percent = (n, d) => d ? `${(100 * n / d).toFixed(1)}%` : "—";
+  const request = async (path) => {
+    const response = await fetch(`/api/evaluations/${path}`);
+    if (!response.ok) throw new Error(`Request failed (${response.status}).`);
+    return response.json();
+  };
+  const groupBy = (rows, key) => {
+    const groups = new Map();
+    for (const row of rows) {
+      const value = row[key];
+      if (!groups.has(value)) groups.set(value, []);
+      groups.get(value).push(row);
+    }
+    return groups;
+  };
+
+  function profileRow(name, rows) {
+    const tr = add($("profiles"), "tr", "");
+    const label = add(tr, "th", name);
+    label.scope = "row";
+    const config = rows[0].configuration;
+    add(label, "small", config.model ? `${config.provider} · ${config.model}` : "Rules only");
+    if (config.model) {
+      const switches = Object.entries(config).filter(([, value]) => typeof value === "boolean");
+      add(label, "small", switches.map(([key, value]) => `${key.replaceAll("_", " ")} ${value ? "on" : "off"}`).join(" · "));
+    }
+    const scored = rows.filter((row) => row.metrics);
+    const sum = (key) => scored.reduce((total, row) => total + (row.metrics[key] ?? 0), 0);
+    const ratio = (n, d) => percent(sum(n), sum(d));
+    const avg = (key, places, prefix = "") =>
+      scored.length && scored.every((row) => Number.isFinite(row.metrics[key]))
+        ? prefix + (sum(key) / scored.length).toFixed(places) : "—";
+    const repeats = [...groupBy(rows, "case_id").values()].filter((runs) => runs.length > 1);
+    const consistent = repeats.filter((runs) => runs.every((r) => r.signature === runs[0].signature && r.signature)).length;
+    const consistency = repeats.length ? `${consistent} / ${repeats.length}` : "—";
+    const fellBack = scored.filter((r) => r.extractor?.includes("fallback")).length;
+    const fields = [
+      `${scored.length} / ${rows.length}${fellBack ? ` (${fellBack} fallback)` : ""}`,
+      ratio("matched", "gold"), ratio("matched", "extracted"),
+      ratio("line_correct", "line_checked"), ratio("amount_correct", "amount_checked"), ratio("basis_correct", "basis_checked"),
+      ratio("verdict_correct", "gold"), ratio("final_correct", "gold"), ratio("human_correct", "human_expected"),
+      scored.length ? sum("false_alarms") : "—",
+      sum("challenged") ? `${sum("challenge_caught")} / ${sum("challenged")}` : "—",
+      consistency, avg("steps", 1), avg("tokens", 0), avg("seconds", 3), avg("cost_usd", 6, "$"),
+    ];
+    for (const field of fields) add(tr, "td", field);
+  }
+
+  let requestVersion = 0;
+  let detailVersion = 0;
+  async function showBatch(batches) {
+    const version = ++requestVersion;
+    detailVersion++;
+    const batch = batches.find((item) => item.batch_id === $("batch").value);
+    $("trial-detail").hidden = true;
+    $("profiles").replaceChildren();
+    $("trials").replaceChildren();
+    $("batch-meta").textContent = `Engine ${batch.engine_version} · Dataset ${batch.gold_version}`;
+    $("status").textContent = "Loading batch…";
+    try {
+      const rows = await request(`batches/${batch.batch_id}`);
+      if (version !== requestVersion) return;
+      for (const [name, trials] of groupBy(rows, "profile")) profileRow(name, trials);
+      for (const row of rows) {
+        const tr = add($("trials"), "tr", "");
+        const metrics = row.metrics;
+        for (const field of [row.case_id, row.profile, row.trial, metrics ? `${metrics.matched} / ${metrics.gold}` : "—",
+          metrics ? percent(metrics.verdict_correct ?? 0, metrics.gold) : "Failed", row.extractor ?? "—"]) add(tr, "td", field);
+        const button = add(add(tr, "td", ""), "button", "View");
+        button.setAttribute("aria-label", `View ${row.case_id}, ${row.profile}, trial ${row.trial}`);
+        button.addEventListener("click", async () => {
+          const detail = ++detailVersion;
+          $("trial-detail").hidden = false;
+          $("trial-heading").textContent = `${row.case_id} · ${row.profile} · trial ${row.trial}`;
+          $("trial-json").textContent = "Loading…";
+          $("trial-heading").focus();
+          try {
+            const data = await request(`trials/${row.id}`);
+            if (detail === detailVersion) $("trial-json").textContent = JSON.stringify(data, null, 2);
+          } catch (error) {
+            if (detail === detailVersion) $("trial-json").textContent = error.message;
+          }
+        });
+      }
+      $("status").textContent = "";
+    } catch (error) {
+      if (version === requestVersion) $("status").textContent = error.message;
+    }
+  }
+
+  try {
+    const batches = await request("batches");
+    if (!batches.length) {
+      $("status").textContent = "No evaluations yet. Run python -m reviewer.evaluate in the worker to populate this page.";
+    } else {
+      for (const batch of batches) {
+        const label = `${new Date(batch.updated_at).toLocaleString()} · ${batch.trials} trials · ${batch.batch_id.slice(0, 8)}`;
+        add($("batch"), "option", label).value = batch.batch_id;
+      }
+      $("batch").addEventListener("change", () => showBatch(batches));
+      $("dashboard").hidden = false;
+      await showBatch(batches);
+    }
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+</script>
+</body>
+</html>
