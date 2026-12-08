@@ -6,7 +6,125 @@ Checks a client contract's insurance requirements against a customer's policy or
 
 **Why:** when a startup's enterprise customer or landlord sends insurance requirements, the insurer has to check the policy against every clause. When that check is wrong, the founder's deal stalls through rounds of email. This engine makes that check fast, cited and auditable.
 
-## Design principles
+## Run it locally
+
+This is a local prototype; there is no hosted deployment. You need **Docker Desktop** (with Compose) and a free **OpenRouter** API key from <https://openrouter.ai/keys>.
+
+```bash
+cd corgi-review-engine
+cp .env.example .env          # then edit .env (next section)
+docker compose up -d --build  # Postgres, API on :3000, two workers
+```
+
+Open <http://localhost:3000>. Pick a contract and a policy on the left and press **Run review**. Check the version in the header or with `curl localhost:3000/health`.
+
+| Task | Command |
+|---|---|
+| Follow the worker logs | `docker compose logs -f worker` |
+| Stop (keeps your reviews) | `docker compose down` |
+| Wipe the database too | `docker compose down -v` |
+| Run the tests | `cd worker && pip install -r requirements.txt && pytest -q` |
+
+Postgres is also exposed on `localhost:5433` (user, password and database are all `review`) if you want to look at the tables.
+
+## Configure `.env`
+
+Only the first block is needed. `.env` holds your API keys: it is listed in `.gitignore`, so never commit it or put it in a zip you share.
+
+**Required**
+
+| Variable | Value | What it does |
+|---|---|---|
+| `LLM_PROVIDER` | `openrouter` | Which provider the agent, audit, verify, report and judge steps use. Also `gemini`, `anthropic`, `openai`, `bedrock`. Unset: the rules-only extractor runs, with no model. |
+| `OPENROUTER_API_KEY` | `sk-or-…` | OpenRouter key. Also lets the evaluator default to an OpenRouter model. |
+| `LLM_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | The main agent's model. Unset: `nvidia/nemotron-3-nano-30b-a3b:free`. |
+
+**Often changed**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EVAL_MODEL`, `EVAL_PROVIDER` | `google/gemma-4-26b-a4b-it:free` on `openrouter` | The independent evaluator. Must not be the same model as `LLM_MODEL`; the same vendor is fine. |
+| `EVAL_FALLBACKS` | `openrouter:nvidia/nemotron-3.5-super-vl:free` | Tried in order if the evaluator's model fails. Comma-separated `provider:model`. |
+| `LLM_FALLBACKS` | none | Fallback chain for the main agent, same format. |
+| `GEMINI_API_KEY` | none | Only needed if a provider or fallback is `gemini`. |
+| `EVALUATOR` | `on` | `off` hides the independent check. |
+| `HUMAN_REVIEW` | `on` | `off` = never pause; unsure findings stay "Needs review". |
+| `REPORT`, `AUDIT`, `VERIFY` | `on` | The client report, and the model checks before and after the reviewer's answers. |
+| `AGENT_MAX_SECONDS` | `420` | Time budget for the agent. Free models take 2–3 minutes per review. |
+| `AGENT_MIN_INTERVAL` | `0` | Seconds between model calls. Set `4` if a free tier rate-limits you. |
+| `OPENROUTER_REASONING_EFFORT` | `low` | How much the model thinks; `off` to not ask for reasoning. |
+| `LOG_LEVEL` | `INFO` | `DEBUG` also logs full prompts and replies. |
+
+`.env.example` lists the rest (budgets, timeouts, circuit breaker, recording model calls), each with a comment. After changing `.env`, run `docker compose up -d` again so the workers pick it up.
+
+## Models used
+
+| Step | Model (OpenRouter, free tier) | Set by |
+|---|---|---|
+| Main agent: reads the contract and records requirements with quotes | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `LLM_MODEL` |
+| Independent evaluator: reads the contract only | `google/gemma-4-26b-a4b-it:free` | `EVAL_MODEL` |
+| Evaluator fallback | `nvidia/nemotron-3.5-super-vl:free` | `EVAL_FALLBACKS` |
+| Audit, verify, client report, report clarity judge | the main agent's model | `LLM_MODEL` |
+| Every met / not met decision | **no model**: deterministic rules in `worker/reviewer/compare.py` and `decisions.py` | code |
+| Third reader in the cross-check | **no model**: the rules extractor in `worker/reviewer/extract_rules.py` | code |
+
+The Independent check card and each step in the Reasoning tab show which model actually ran, including any fallback and why. Free models on OpenRouter may log prompts, so only use the sample documents or contracts you're allowed to share.
+
+## Add your own contract or policy
+
+**Quickest:** paste into the two text boxes on the left of the Findings screen and press **Run review**. Nothing needs saving.
+
+**To keep it in the dropdowns:** put a file in `samples/` and refresh the page. The folder is mounted into the API container, so there's no rebuild.
+
+- `samples/<name>.txt` shows up under **Client contract**.
+- `samples/<name>.json` shows up under **Policy or list of policies**.
+- Underscores become spaces in the menu (`acme_msa.txt` shows as "acme msa").
+
+### Contract (`.txt`)
+
+Plain text of the insurance section, copied from the contract. Keep the clause numbers: the parser splits on headings such as `9.1`, `Section 12.2`, `14.1 Required Coverage` and schedule lines (`Commercial General Liability: USD 1M each occurrence / USD 2M aggregate`), and every finding cites the section it came from. PDF input isn't supported yet, so paste the text.
+
+### Policy (`.json`)
+
+One policy object, or a list of them for a bundle (for example a GL policy plus a separate workers' comp policy). Line checks use the policy that carries that line; carrier rules are checked on every policy in the list.
+
+```json
+{
+  "policy_number": "ABC-2026-0001",
+  "carrier": {
+    "name": "Example Insurance Company",
+    "am_best_rating": "A-",
+    "am_best_size": "VIII",
+    "admitted": true,
+    "admitted_states": ["NY", "NJ"],
+    "risk_retention_group": false
+  },
+  "notice_of_cancellation_days": 30,
+  "coverages": [
+    { "line": "general_liability", "per_occurrence": 1000000, "aggregate": 2000000,
+      "endorsements": ["additional_insured", "waiver_of_subrogation", "primary_noncontributory"] },
+    { "line": "tech_eo", "per_claim": 3000000, "aggregate": 3000000, "endorsements": [] },
+    { "line": "workers_comp", "statutory": true, "endorsements": [] }
+  ]
+}
+```
+
+| Field | Values |
+|---|---|
+| `coverages[].line` | `general_liability`, `tech_eo`, `cyber`, `dno`, `epl`, `auto`, `workers_comp`, `umbrella` |
+| limits | `per_occurrence`, `per_claim` (claims-made lines; falls back to `per_occurrence`), `aggregate`, in dollars |
+| `endorsements` | `additional_insured`, `waiver_of_subrogation`, `primary_noncontributory` |
+| `statutory` | `true` if workers' comp is written at statutory limits |
+| `carrier.am_best_rating` | `"A-"` or `"A- VIII"`; `null` = unrated |
+| `carrier.admitted_states` | two-letter codes; leave it out if you don't know |
+| `carrier.risk_retention_group` | `true` / `false`; leave it out to infer from the carrier name |
+| `notice_of_cancellation_days` | days of cancellation notice the policy gives |
+
+A policy that doesn't match this shape is rejected when you press Run (`invalid_request`); check it against the table. Requirements the engine can't express (for example "for three years after it ends") always go to a reviewer instead of being guessed.
+
+## How it works
+
+### Design principles
 
 1. **The LLM reads; code decides.** The AI step only extracts requirements from the contract into a strict schema. Whether a requirement is met is decided by deterministic code (`worker/reviewer/compare.py`): limits, endorsements, A.M. Best rating order, admitted status, notice period.
 2. **Every finding cites its source**: the contract section and the policy field.
@@ -15,7 +133,7 @@ Checks a client contract's insurance requirements against a customer's policy or
 5. **An LLM outage never fails a review.** The worker falls back to the rules extractor and records it.
 6. **Corrections become eval data.** `POST /reviews/:id/feedback` stores human corrections against the exact finding.
 
-## The review agent
+### The review agent
 
 When an LLM is configured, extraction is done by a **LangChain `create_agent`** graph (LangGraph underneath), run inside a **harness** and **streamed to the browser as AG-UI events over SSE**.
 
@@ -38,7 +156,7 @@ When an LLM is configured, extraction is done by a **LangChain `create_agent`** 
 
 **Boundary:** the agent gathers evidence; the final met / not met is always recomputed by code.
 
-## Decision tree (`worker/reviewer/decisions.py`)
+### Decision tree (`worker/reviewer/decisions.py`)
 
 Every finding records the rule that produced it (`rule` in `GET /reviews/:id`, badge in the UI). First match wins:
 
@@ -56,7 +174,7 @@ Every finding records the rule that produced it (`rule` in `GET /reviews/:id`, b
 
 Review status: `V4` the agent failed, only the rules extractor ran and no audit checked it → `needs_human`; `V1` any finding needs a human or an unreviewed flag → `needs_human`; `V2` nothing extracted → `needs_human`; `V3` otherwise → `completed`.
 
-## Human review (pause and resume)
+### Human review (pause and resume)
 
 Two model checks sit around it and decide nothing: an **audit** before the pause lists obligations with no finding (each quote verified, then sent to the reviewer), and a **verify** step after the answers re-reads them against the contract and policy data; answers it questions come back to the reviewer once.
 
@@ -71,7 +189,7 @@ The same checkpoints make crashes cheap: a retried job continues from the last f
 
 **Models:** OpenRouter goes through `ChatOpenRouter` (`langchain-openrouter`): reasoning requested with `reasoning={effort, summary}` and streamed as AG-UI `REASONING_*` events, provider routing via `openrouter_provider` (e.g. `data_collection: deny`), app attribution, and one OpenRouter `session_id` per review so every call of a review is grouped. Gemini, OpenAI and Anthropic use their LangChain chat models.
 
-## Streaming (AG-UI over SSE)
+### Streaming (AG-UI over SSE)
 
 ```
 LangGraph agent ──ag-ui-langgraph──► AG-UI events ──► worker: INSERT agui_events + NOTIFY
@@ -85,7 +203,7 @@ browser ◄── SSE  GET /reviews/:id/stream ◄── API: LISTEN agui_events
 - Reloading the page with `#<review-id>` in the URL replays the whole run from the stored events.
 - No polling anywhere. `GET /reviews/:id/events` still returns the stored AG-UI events as JSON for debugging.
 
-## Architecture
+### Architecture
 
 ```
 POST /reviews ──► API (Bun · Hono · Drizzle) ──► Postgres: reviews + jobs (one transaction)
@@ -102,7 +220,7 @@ POST /reviews ──► API (Bun · Hono · Drizzle) ──► Postgres: reviews
 - **Atomic results:** a review's requirements, findings and status are written in one transaction; partial output from a failed attempt is cleared on retry.
 - **Versioning:** every review stores `prompt_version` and `schema_version`, so results can be reproduced later.
 
-## API
+### API
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -118,21 +236,7 @@ POST /reviews ──► API (Bun · Hono · Drizzle) ──► Postgres: reviews
 
 The policy is sent as structured JSON: the insurer already holds its own policies, so only the contract needs AI extraction. See `samples/`.
 
-## Run it
-
-```bash
-cp .env.example .env        # set LLM_PROVIDER=openrouter + OPENROUTER_API_KEY (free Nemotron) or gemini + GEMINI_API_KEY
-docker compose up --build
-# open http://localhost:3000  → demo UI (input · live backend pipeline · findings)
-# in another terminal
-BODY=$(python3 -c "import json;print(json.dumps({'contract_text':open('samples/msa_insurance_clause.txt').read(),'policy':json.load(open('samples/policy_rrg.json'))}))")
-curl -s -XPOST localhost:3000/reviews -H 'content-type: application/json' -H 'Idempotency-Key: demo-1' -d "$BODY"
-curl -s localhost:3000/reviews/<id>
-```
-
-Tests: `cd worker && pip install -r requirements.txt && pytest -q`
-
-## Example result (sample MSA vs. a risk-retention-group policy)
+### Example result (sample MSA vs. a risk-retention-group policy)
 
 | Status | Requirement | Contract |
 |---|---|---|
@@ -147,58 +251,25 @@ Tests: `cd worker && pip install -r requirements.txt && pytest -q`
 | **not met** | Admitted carrier | Section 9.4 |
 | met | 30 days' notice of cancellation | Section 9.5 |
 
-## Live evaluation
+### Live evaluation
 
 The Review screen streams two independent readings after contract parsing. The agent and evaluator use separate prompts and quote-grounded tools. The evaluator receives only the contract. The worker compares the two readings and the rules extractor, shows who supports each finding, and sends disputed rows to the reviewer.
 
-Set `OPENROUTER_API_KEY` and `GEMINI_API_KEY` in `.env`, then start the app with `docker compose up -d --build`. With a Gemini key the evaluator defaults to `gemini-3.5-flash`. Otherwise it uses the first configured `LLM_FALLBACKS` entry. Set `EVAL_PROVIDER` and `EVAL_MODEL` to choose it explicitly, or set `EVALUATOR=off` to disable it. The main agent reserves the evaluator model from its fallback chain. Same-model configurations, provider errors, and an absent evaluator appear as **Unavailable** on the Review screen.
+Set `OPENROUTER_API_KEY` in `.env`, then start the app with `docker compose up -d --build`. The evaluator runs on OpenRouter by default: `google/gemma-4-26b-a4b-it:free` (a different vendor from the main Nemotron agent), falling back to `nvidia/nemotron-3.5-super-vl:free` on a timeout or provider error. Fallbacks skip whatever model the main agent uses. Override with `EVAL_PROVIDER`, `EVAL_MODEL` and `EVAL_FALLBACKS` (comma-separated `provider:model`), or set `EVALUATOR=off`. Without an OpenRouter key it uses Gemini if `GEMINI_API_KEY` is set. Same-model configurations, provider errors and an absent evaluator show as **Unavailable** in the Independent check card.
 
-The scorecard tracks agreement, misses, extras, and conflicts. It also shows combined run behavior and report checks. The worker validates monetary amounts, day counts, and ratings against evidence and replaces unsupported text with template wording. A separate model call scores the corrected report’s clarity. Pricing depends on the provider’s usage data and configured prices.
+Each finding is read three ways: main agent, evaluator, rules. Two readers that agree settle it (**AGREE**); a reading only the main agent has, or three different readings, goes to the reviewer. The card tracks agreement, possible misses, possible extras and conflicts, plus report checks and run health. The worker validates amounts, day counts and ratings in the client report against evidence and replaces unsupported text with template wording.
 
-A reviewer can choose which grounded reading to use when fields conflict. The answers create an unreviewed record under `evals/gold/auto/`. **Promote to gold** makes it available to future benchmark runs. Promoted documents and their source reviews are stored locally. Auto-generated gold files are ignored by Git.
+A reviewer can pick which grounded reading to use when fields conflict. Their decision keeps the code's own check next to it, so the report still says what the policy has.
 
 Policy input accepts a JSON policy object or a list of policy objects. Line-specific checks use the policy carrying that coverage and carrier requirements are checked across all supplied policies. Try the lease with `samples/policy_lease_bundle.json` to see statutory workers' compensation decided from the separate WC policy.
 
-## Evaluations
+### Insight cards and reasoning
 
-Open **Benchmark** from the Review header, then follow the link to the full tables. The same page contains the runs list, a scorecard and confusion matrix, sortable case results, and a detail panel with links to each recorded review. Select two runs to compare case and verdict changes. The worker runs each trial through the standard review queue, and the page receives progress over SSE.
+The Findings screen opens with the **Reasoning** panel: each agent and evaluator step streams its reasoning under "Thinking…", then folds to "Thought for Ns" with the model's reply and its tool calls below. Under it, **Insights** shows typed cards the worker sends as `CUSTOM "insights"` AG-UI events: uncovered limits, each limit gap with the shortfall, missing coverage and endorsements, carrier issues, items for a reviewer, the independent check, reader disagreements and the requests for the client. Code computes every number on a card; the only model-written text is the report summary, which the judge fact-checks.
 
-### Start offline
+### Screens
 
-```sh
-docker compose up -d --build
-docker compose exec worker python -m reviewer.eval --label "Offline gold baseline" \
-  --cases baseline --repeats 3 --model scripted --simulate-reviewer
-docker compose exec worker python -m reviewer.eval --label "Rules baseline" \
-  --cases baseline --repeats 3 --extractor rules --simulate-reviewer
-```
-
-`baseline` selects the six MSA, lease, and DPA pairs. `all` includes the five harder cases. Use comma-separated IDs, such as `msa_rrg,lease_admitted`, to select a subset. The scripted agent plays fixed, grounded tool calls and uses synthetic token usage. The UI labels these runs **PLUMBING CHECK (not a model)**, hides quality scores and excludes them from trends.
-
-### Compare live models and feature switches
-
-Set the chosen provider key in `.env` and recreate the workers so they see it. Use the provider and model ID as `provider:model`. The Model field in the browser uses the same syntax.
-
-```sh
-docker compose exec worker python -m reviewer.eval --label "Nemotron baseline" \
-  --cases baseline --repeats 3 --simulate-reviewer \
-  --model openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
-
-docker compose exec worker python -m reviewer.eval --label "Nemotron without audit" \
-  --cases baseline --repeats 3 --simulate-reviewer --no-audit \
-  --model openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
-
-docker compose exec worker python -m reviewer.eval --label "Gemini baseline" \
-  --cases baseline --repeats 3 --simulate-reviewer --model "gemini:$GEMINI_MODEL_ID"
-```
-
-Set `GEMINI_MODEL_ID` to the model you want to compare. `--fallbacks` takes comma-separated provider/model entries. Switch planning, self-review, and verification with `--no-plan`, `--no-self-review`, and `--no-verify`. Omit `--simulate-reviewer` to score the findings at a human pause and leave the linked review available for manual answers. `--enqueue` returns once the run is queued.
-
-### Gold labels and regression fixtures
-
-Gold files live in `samples/gold/`. Evaluation runs keep a snapshot of their labels so a correction affects future runs. The drill-down previews changes before **Correct the gold** writes the case file. **Save as regression test** exports a linked trial through the replay workflow to `worker/tests/fixtures/replays/`. Pytest discovers those JSON files.
-
-The DPA cases assume the personal-data condition applies. The lease checks general admitted status because it does not name a state. Verdict accuracy uses exact requirement matches. The matrix counts missed and extra requirements, and the scorecard highlights incorrect passes before false failures. Routing uses the automated gate before a reviewer answers.
+There are two: **Findings** (the review workspace: input, independent check, result, grouped findings table, reviewer pause and client report) and **How it works** (the live system diagram with the event log). The 0.8–0.9 benchmark runner, gold labels and evaluation dashboard were removed in 0.9.1; the live independent evaluator replaces them.
 
 ## Status
 
@@ -211,8 +282,10 @@ The DPA cases assume the personal-data condition applies. The lease checks gener
 - [x] Plan step, kind × line self-review, structured finish, crash resume mid-agent, cancel, circuit breaker, cost per review, recorded model calls + replay (0.7.2)
 - [x] Named rejections with exact-quote hints, unfixed-rejection guard, schedule-line rules, floors, dismissed status, report agent (0.7.3)
 - [x] Audit and verify model checks around the human review, repetition retry, V4, rules extractor fixes (0.7.4)
-- [x] Gold set, evaluation runner, and dashboard for model and rules comparisons (0.8.0)
-- [x] Independent evaluator, live cross-checks, adjudicated gold labels, report faithfulness, and policy bundles (0.9.0)
+- [x] Gold set, evaluation runner, and dashboard (0.8.0; removed in 0.9.1)
+- [x] Independent evaluator, live cross-checks, report faithfulness, and policy bundles (0.9.0)
+- [x] Evaluator on OpenRouter with fallback, benchmarks removed, two-screen UI, Findings redesign (0.9.1)
 - [ ] PDF input
 - [ ] Langfuse or LangSmith tracing
-- [ ] Day 4: AWS deployment, demo
+- [x] Tabbed Findings workspace, insight cards, chat-style reasoning (0.10–0.11)
+- Local prototype only; no hosted deployment planned

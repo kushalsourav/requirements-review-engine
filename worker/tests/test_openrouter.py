@@ -21,6 +21,7 @@ def openrouter(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("LLM_MODEL", "nvidia/nemotron-mock")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("EVALUATOR", "off")        # this test is about the main agent's OpenRouter path
     monkeypatch.setenv("OPENROUTER_BASE_URL", f"http://127.0.0.1:{srv.server_address[1]}/api/v1")
     monkeypatch.setenv("OPENROUTER_DATA_COLLECTION", "deny")
     yield mock_openrouter.REQUESTS

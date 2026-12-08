@@ -62,7 +62,7 @@ def test_lease_run_survives_the_loop_and_gets_4_4_1():
                      hooks={"legacy_review": True})
     assert any(e.get("name") == "harness.repetition_retry" for e in events)
     assert out["extractor"] == "agent · nemotron-replay" and len(out["requirements"]) == 9
-    assert _counts(out) == (4, 4, 1)          # WC "as required by statute" is the one for a person
+    assert _counts(out) == (4, 5, 0)          # v0.9.2: WC "as required by statute" with no WC line is not met by code
 
 
 def test_rules_only_lease_finds_all_nine_with_the_right_lines():

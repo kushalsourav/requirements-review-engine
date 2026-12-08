@@ -63,7 +63,8 @@ def test_every_tool_call_streams_parseable_args():
 def test_thought_text_is_streamed_in_pieces():
     _, events = _agent(msa_script())
     deltas = [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"]
-    assert len(deltas) > 10 and "Recording everything in the contract in one batch" in "".join(deltas)
+    # v0.10: token deltas are merged into ~250 ms / 400-char chunks; the text is unchanged
+    assert len(deltas) > 1 and all(len(d) <= 400 + 40 for d in deltas) and "Recording everything in the contract in one batch" in "".join(deltas)
 
 
 def test_batch_tool_needs_few_model_calls():

@@ -13,10 +13,8 @@ from reviewer.agui import AguiSink
 from reviewer.basis import quote_basis
 from reviewer.compare import compare
 from reviewer.crosscheck import reconcile, shadow_index
-from reviewer.eval import _scripted
-from reviewer.eval_metrics import score_evaluator
-from reviewer.gold import candidate
 from reviewer.judge import facts, sanitize
+from tests.readings import reader
 from reviewer.pipeline import _extractor_choice, make_serializer, run_review
 from reviewer.evaluator import selected_model
 from reviewer.schemas import Requirement, Section, parse_policy
@@ -50,9 +48,6 @@ def test_three_way_routes_all_states_and_merges_the_per_event_alias():
     assert live["items"][-1]["reason"].endswith("rules only.")
     findings = compare(reqs, parse_policy(POLICY), shadow=shadow_index(live))
     assert [f.rule for f in findings] == ["R4.limit", "R1.conflict", "R1.extra", "R1.shadow"]
-    metrics = score_evaluator([{"line": "general_liability", "kind": "coverage_limit",
-                                "value": {"amount": 3e6, "basis": "per_occurrence"}, "status": "not_met"}], live)
-    assert metrics["confirmed_conflicts"] == metrics["conflicts"] == 1
 
 
 @pytest.mark.parametrize(("file", "policy_name", "counts"), [
@@ -66,14 +61,12 @@ def test_samples_with_independent_recorded_readers(monkeypatch, file, policy_nam
     monkeypatch.setenv("AGENT_SELF_REVIEW", "off")
     rendezvous = Barrier(2)
     calls, events = [], []
-    trial = {"config": {"plan": False}, "gold": {"contract": file}}
     document = (ROOT / "samples" / file).read_text()
     policy = json.loads((ROOT / "samples" / policy_name).read_text())
 
     def factory(name):
         rendezvous.wait(timeout=8)
-        model, _ = _scripted(trial)
-        return model, name
+        return reader(file), name
 
     result = run_review(document, policy, emit=AguiSink(events.append),
                         agent_model_factory=lambda: factory("openrouter:main-fixture"),
@@ -101,11 +94,50 @@ def test_evaluator_failure_leaves_the_review_available(monkeypatch):
     assert "fixture evaluator unavailable" in out["live_eval"]["reason"]
 
 
-def test_two_keys_select_openrouter_as_main_and_gemini_as_evaluator(monkeypatch):
+def test_evaluator_defaults_to_an_openrouter_model_from_another_vendor(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
-    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")      # Gemini direct timed out in real runs: not the default any more
+    for k in ("EVAL_PROVIDER", "EVAL_MODEL"):
+        monkeypatch.delenv(k, raising=False)
     assert _extractor_choice() == "agent"
-    assert selected_model({}) == ("gemini", "gemini-3.5-flash")
+    assert selected_model({}) == ("openrouter", "google/gemma-4-26b-a4b-it:free")
+    monkeypatch.setenv("EVAL_PROVIDER", "gemini")
+    assert selected_model({})[0] == "gemini"                # still selectable explicitly
+
+
+def test_evaluator_fallbacks_skip_the_main_and_the_chosen_model(monkeypatch):
+    from reviewer import evaluator as ev
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
+    monkeypatch.setenv("EVAL_FALLBACKS", "openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,"
+                                         "openrouter:google/gemma-4-26b-a4b-it:free,openrouter:nvidia/nemotron-3.5-super-vl:free")
+    built = []
+    monkeypatch.setattr(ev, "get_chat_model", lambda **kw: (built.append(kw["model"]) or object(), kw["model"]))
+    out = ev._fallbacks(ev.model_identity("openrouter", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"),
+                        ev.model_identity(*ev.EVAL_DEFAULT), "s")
+    assert built == ["nvidia/nemotron-3.5-super-vl:free"] and len(out) == 1
+
+
+def test_evaluator_switches_to_its_fallback_when_the_first_model_times_out(monkeypatch):
+    monkeypatch.setenv("AUDIT", "off")
+    from reviewer import evaluator as ev
+    import httpx
+    class Timeout(ScriptedChatModel):
+        def _generate(self, *a, **k):
+            raise httpx.ReadTimeout("read timed out")
+        def _stream(self, *a, **k):
+            raise httpx.ReadTimeout("read timed out")
+    good = ScriptedChatModel(script=[
+        AIMessage(id="g1", content="", tool_calls=[{"name": "record_requirements", "id": "c", "args": {"items": [
+            {"line": "general_liability", "kind": "coverage_limit", "amount": 1000000, "basis": "per_occurrence",
+             "anchor": "Section 1", "quote": "$1,000,000 per occurrence"}]}}]),
+        AIMessage(id="g2", content="", tool_calls=[{"name": "finish", "id": "f", "args": {"notes": "n"}}])])
+    monkeypatch.setattr(ev, "selected_model", lambda cfg: ("openrouter", "google/gemma-4-26b-a4b-it:free"))
+    monkeypatch.setattr(ev, "_fallbacks", lambda *a: [(good, "openrouter:nvidia/nemotron-3.5-super-vl:free")])
+    monkeypatch.setattr(ev, "get_chat_model", lambda **kw: (Timeout(script=[]), "openrouter:google/gemma-4-26b-a4b-it:free"))
+    from reviewer.parse import parse_sections
+    res = ev.read(parse_sections("1. Keep general liability insurance with $1,000,000 per occurrence."),
+                  AguiSink(lambda e: None), {"main_model_identity": "openrouter:nvidia/nemotron-main"})
+    assert res["status"] == "available" and res["model"].endswith("nemotron-3.5-super-vl:free")
 
 
 def test_same_model_refused_even_when_openrouter_route_has_free_suffix(monkeypatch):
@@ -146,25 +178,6 @@ def test_report_replaces_a_cyber_amount_misattributed_to_the_policy():
     assert facts("A.M. Best rating of A- VII and thirty days") >= {("rating_size", ("A-", "VII")), ("days", 30)}
 
 
-def test_reviewer_crosscheck_answer_creates_an_unreviewed_gold_candidate(monkeypatch):
-    monkeypatch.setenv("AUDIT", "off")
-    monkeypatch.setenv("VERIFY", "off")
-    monkeypatch.setenv("AGENT_PLAN", "off")
-    monkeypatch.setenv("AGENT_SELF_REVIEW", "off")
-    contract = "1. Keep general liability insurance with $1,000,000 per occurrence."
-    empty = lambda: (ScriptedChatModel(script=[AIMessage(content="", tool_calls=[
-        {"name": "finish", "args": {}, "id": "end"}])]), "openrouter:empty")
-    config = dict(checkpointer=InMemorySaver(serde=make_serializer()), thread_id="gold-test",
-                  agent_model_factory=empty, hooks={"legacy_review": False, "evaluator_enabled": False})
-    pending = run_review(contract, POLICY, **config)
-    assert [r["rule"] for r in pending["interrupt"]["items"]] == ["R1.shadow"]
-    final = run_review(contract, POLICY, resume=[{"index": 0, "decision": "met", "note": "Confirmed"}], **config)
-    gold = candidate("a17b7007-0b69-4c42-bec4-3c5855ef6601", final)
-    assert gold["status"] == "unreviewed" and gold["expected_counts"]["met"] == 1
-    assert gold["expected"][0]["reviewer_answer"] == "met" and gold["expected"][0]["note"] == "Confirmed"
-    assert gold["contract_text"] == contract and gold["policy_data"]["policy_number"] == POLICY["policy_number"]
-
-
 def test_multi_policy_carrier_checks_every_carrier_and_selects_line_policy():
     bundle = json.loads((ROOT / "samples" / "policy_lease_bundle.json").read_text())
     bundle[1]["carrier"]["admitted"] = False
@@ -173,3 +186,75 @@ def test_multi_policy_carrier_checks_every_carrier_and_selects_line_policy():
     findings = compare(reqs, parse_policy(bundle))
     assert findings[0].status == "met" and findings[1].status == "not_met"
     assert "WC-SAMPLE-2026" in findings[1].reason
+
+
+def test_two_of_three_agreement_is_agree_but_a_lone_main_reading_is_a_conflict():
+    cyber = lambda amount, quote="USD 3M each claim": Requirement(kind="coverage_limit", line="cyber",
+        value={"amount": amount, "basis": "per_claim"}, source_text=quote, source_anchor="Paragraph 7", confidence=.9)
+    policy = parse_policy(POLICY)
+    _, live, _ = reconcile([cyber(3e6)], second([cyber(4e6)]), [cyber(3e6)], policy)
+    assert live["counts"]["agree"] == 1 and "evaluator read it differently" in live["items"][0]["reason"]
+    _, live, _ = reconcile([cyber(4e6)], second([cyber(3e6)]), [cyber(3e6)], policy)
+    assert live["counts"]["conflict"] == 1                  # the main agent is the odd one out: a person checks
+
+
+def test_line_only_difference_with_same_outcome_is_agree():
+    from reviewer.crosscheck import reconcile
+    from reviewer.schemas import Requirement
+    import json, pathlib
+    from reviewer.schemas import Policy
+    policy = Policy.model_validate(json.loads((pathlib.Path(__file__).parents[2] / "samples/policy_rrg.json").read_text()))
+    q = "Tenant's insurer shall waive all rights of subrogation against Landlord"
+    def req(line):
+        return Requirement(line=line, kind="waiver_of_subrogation", value={},
+                           source_text=q, source_anchor="Section 14.2", confidence=0.9)
+    _, info, _ = reconcile([req("general_liability")], {"status": "available", "requirements": [req("any")]},
+                           [req("any")], policy)
+    assert info["items"][0]["state"] == "AGREE"
+
+
+def test_statutory_workers_comp_without_the_line_is_not_met():
+    from reviewer.decisions import decide_requirement
+    from reviewer.schemas import Requirement, Policy
+    import json, pathlib
+    root = pathlib.Path(__file__).parents[2] / "samples"
+    r = Requirement(line="workers_comp", kind="other", value={"description": "workers' compensation as required by statute"},
+                    source_text="workers' compensation as required by statute", source_anchor="Paragraph 5", confidence=0.9)
+    d = decide_requirement(r, Policy.model_validate(json.loads((root / "policy_rrg.json").read_text())))
+    assert (d.status, d.rule) == ("not_met", "R4.statutory")
+    bundle = json.loads((root / "policy_lease_bundle.json").read_text())
+    from reviewer.compare import check
+    assert decide_requirement(r, [Policy.model_validate(p) for p in bundle] if isinstance(bundle, list) else Policy.model_validate(bundle)).status == "met"
+
+
+def test_insight_cards_compute_the_numbers_from_the_policy():
+    import json, pathlib
+    from reviewer.insights import build
+    from reviewer.compare import compare
+    from reviewer.schemas import Requirement, Policy
+    policy = Policy.model_validate(json.loads((pathlib.Path(__file__).parents[2] / "samples/policy_admitted.json").read_text()))
+    reqs = [Requirement(line="general_liability", kind="coverage_limit", value={"amount": 2000000, "basis": "per_occurrence"},
+                        source_text="$2,000,000 for each occurrence", source_anchor="Paragraph 3", confidence=0.9),
+            Requirement(line="umbrella", kind="coverage_limit", value={"amount": 5000000, "basis": "per_occurrence"},
+                        source_text="umbrella of $5,000,000", source_anchor="Paragraph 4", confidence=0.9),
+            Requirement(line="general_liability", kind="waiver_of_subrogation", value={},
+                        source_text="waive all rights of subrogation", source_anchor="Section 14.2", confidence=0.9)]
+    cards = {c["id"]: c for c in build(reqs, compare(reqs, policy), policy)["cards"]}
+    assert cards["verdict"]["verdict"] == "not_compliant" and cards["verdict"]["counts"]["not_met"] == 3
+    assert (cards["gap-0"]["required"], cards["gap-0"]["actual"], cards["gap-0"]["shortfall"]) == (2e6, 1e6, 1e6)
+    assert cards["missing-0"]["line"] == "Umbrella" and cards["exposure"]["shortfall_total"] == 6e6
+    assert cards["endorsements"]["items"][0]["name"] == "Waiver of subrogation"
+
+
+def test_a_floored_limit_recorded_as_other_is_checked_as_a_floor_and_joins_the_rules_row():
+    import json, pathlib
+    from reviewer.crosscheck import reconcile
+    from reviewer.schemas import Requirement, Policy
+    policy = Policy.model_validate(json.loads((pathlib.Path(__file__).parents[2] / "samples/policy_rrg.json").read_text()))
+    q = "the cyber liability limit in Schedule 4 shall be increased to the greater of $5,000,000 or two times the annual fees."
+    main = Requirement(line="cyber", kind="other", value={"description": "conditional cyber increase"}, source_text=q,
+                       source_anchor="Section 12.2", confidence=0.8)
+    rules = Requirement(line="cyber", kind="coverage_limit", value={"amount": 5e6, "basis": "per_claim", "floor": True},
+                        source_text=q, source_anchor="Section 12.2", confidence=0.8)
+    reqs, info, _ = reconcile([main], {"status": "unavailable", "requirements": []}, [rules], policy)
+    assert len(info["items"]) == 1 and reqs[0].kind == "coverage_limit" and info["items"][0]["main"]["rule"] == "R4.floor"

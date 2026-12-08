@@ -120,6 +120,23 @@ def _reading(r: Requirement, policy: PolicyInput) -> dict:
             "quote": r.source_text, "status": decision.status, "rule": decision.rule, "reason": decision.reason}
 
 
+def _majority(rd, readings, comparing):
+    """The (fields, outcome) reading most readers give, the readers giving it, and its size.
+    Ties go to the reading that includes main."""
+    keys = {s: (identity(rd[s]), readings[s]["status"]) for s in comparing}
+    best = max(keys.values(), key=lambda k: (sum(v == k for v in keys.values()), k == keys.get("main")))
+    backers = [s for s in comparing if keys[s] == best]
+    return best, backers
+
+
+def _same_but_line(rd, readings, comparing) -> bool:
+    """Every reader has the same outcome and the same fields apart from the line: one reader tied the
+    obligation to a line ("General Liability"), another left it general. Not worth a person's time."""
+    if len({readings[s]["status"] for s in comparing}) != 1:
+        return False
+    return len({(k[0], *k[2:]) for k in (identity(rd[s]) for s in comparing)}) == 1
+
+
 def reconcile(main, evaluator, rules, policy: PolicyInput, *, primary_rules: bool = False):
     ready = evaluator["status"] == "available"
     reads = evaluator["requirements"] if ready else []
@@ -135,6 +152,15 @@ def reconcile(main, evaluator, rules, policy: PolicyInput, *, primary_rules: boo
             state = "POSSIBLE_MISS"
             providers = "evaluator and rules" if len(rd) == 2 else "evaluator only" if "evaluator" in rd else "rules only"
             reason = f"The main reader missed this obligation. Found by {providers}."
+        elif len(variants) > 1 and _same_but_line(rd, readings, comparing):
+            state, reason = "AGREE", "All readers reach the same outcome; they differ only on which coverage line it sits under."
+        elif len(variants) > 1 and "main" in _majority(rd, readings, comparing)[1] \
+                and len(_majority(rd, readings, comparing)[1]) >= 2:
+            # The main reading has a second reader behind it (same fields, same outcome): the odd one out
+            # is noted, not sent to a person. A main reading nobody backs still goes to a person.
+            _, backers = _majority(rd, readings, comparing)
+            odd = [s for s in comparing if s not in backers]
+            state, reason = "AGREE", f"Two readers agree; the {' and '.join(odd)} read it differently."
         elif len(variants) > 1:
             state, reason = "CONFLICT", "The readers found different fields or policy outcomes for this obligation."
         elif ready and not primary_rules and rd.keys() == {"main"}:
@@ -148,6 +174,7 @@ def reconcile(main, evaluator, rules, policy: PolicyInput, *, primary_rules: boo
         items.append({"requirement_index": index, "state": state, "reason": reason, **readings,
                       "quotes": {name: value["quote"] for name, value in readings.items() if value}})
     info = {"status": evaluator["status"], "evaluator_model": evaluator.get("model"), "reason": evaluator.get("reason"),
+            "fallback_errors": evaluator.get("fallback_errors", []),
             "counts": counts, "agreement_rate": counts["agree"] / len(items) if ready and items else None, "items": items}
     return requirements, info, index_map
 

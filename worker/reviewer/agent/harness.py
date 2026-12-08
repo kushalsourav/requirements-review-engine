@@ -63,7 +63,9 @@ The full contract is in the user's message.
 1. Read it all, then record EVERY requirement in ONE call: record_requirements(items=[...]).
    One item per limit: "$1M per occurrence and $2M aggregate" is two items. Model calls are
    limited and slow, so never record requirements one call at a time.
-2. Kinds and the fields they need (leave every other field out):
+2. Kinds and the fields they need (leave every other field out). Every item also has kind, quote
+   (the contract's exact words) and anchor. "line" is the COVERAGE LINE, one of general_liability,
+   umbrella, auto, workers_comp, tech_eo, cyber, dno, epl or any. It is never the clause text.
    - coverage_limit: line, amount (number), basis (per_occurrence | per_claim | aggregate).
      "the greater of $5M or 2x fees" is a coverage_limit of 5000000 (quote the "greater of" words:
      code treats it as a floor), plus flag_for_human with its id.
@@ -73,9 +75,10 @@ The full contract is in the user's message.
      A ban on risk retention groups is its own admitted_carrier item (quote the ban).
    - notice_of_cancellation: line "any", days (number)
    - other: any line, description: an insurance obligation none of the kinds above can express
-     (coverage required "by statute" with no amount, a tail period after the contract ends).
-     A person reviews every "other".
-3. Fix only the items answered REJECTED: each REJECTED line names the item and usually gives the
+     (a tail period after the contract ends). A person reviews every "other".
+     Workers' comp "as required by statute" is kind other, line workers_comp: code checks it against the policy.
+3. check_requirements answers met / not met / needs human about the POLICY. That is not an error:
+   never resend or change an item because it is "not met". Fix only the items answered REJECTED: each REJECTED line names the item and usually gives the
    exact words to quote; resend that item with those words. ALREADY RECORDED items are done.
    For "Line: USD 2M each claim / USD 2M annual aggregate" quote each part separately
    ("USD 2M each claim", "USD 2M annual aggregate").
@@ -523,6 +526,9 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
             elif ev.type == EventType.CUSTOM:
                 stats["repetition_stops"] += int(ev.name == "harness.repetition")
                 stats["fallbacks"] += int(ev.name == "harness.model_fallback")
+                if ev.name == "harness.model_fallback" and isinstance(ev.value, dict):
+                    stats.setdefault("fallback_errors", []).append(
+                        {"model": ev.value.get("from"), "error": ev.value.get("error")})
             elif ev.type == EventType.RUN_ERROR:
                 stats["error"] = ev.message
             sink.forward(ev)
@@ -533,6 +539,8 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
     except asyncio.TimeoutError:
         timed_out = True
         sink.custom("harness.time_budget", {"seconds": budget.max_seconds})
+    finally:
+        getattr(sink, "flush", lambda: None)()
 
     if ctx.cancelled:
         raise Cancelled("cancelled by user during the agent run")
@@ -559,7 +567,8 @@ async def run_agent_async(model: BaseChatModel, model_name: str, sections: list[
                "grounding": ctx.grounding if publish else None,
                "flags": ctx.flags, "notes": ctx.final_notes, "seconds": round(time.monotonic() - started, 1),
                "report": ctx.final_report, "plan": ctx.plan[:4000], "cost_usd": cost, "cost_by_model": cost_by_model,
-               "usage": ctx.usage, "resumed_from": ctx.resumed_from, "unfixed_rejections": len(open_rejections(ctx))}
+               "usage": ctx.usage, "resumed_from": ctx.resumed_from, "unfixed_rejections": len(open_rejections(ctx)),
+               "fallback_errors": stats.get("fallback_errors", [])}
     sink.custom("agent.summary", summary)
     return {"requirements": ctx.requirements + missed, "stats": summary}
 

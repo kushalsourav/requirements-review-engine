@@ -48,9 +48,36 @@ class AguiSink:
         self.writer, self.thread_id, self.run_id = writer, thread_id, run_id
         self._started: dict[str, float] = {}
         self.source = source
+        self._buf: BaseEvent | None = None     # a pending, merged *_CONTENT delta
+        self._buf_at = 0.0
 
     def send(self, event: BaseEvent) -> None:
-        self.writer({**encode(event), "source": self.source})
+        self.flush()
+        self._write(event)
+
+    def _write(self, event: BaseEvent) -> None:
+        self.writer({**encode(event), "source": self.source, "ts": int(time.time() * 1000)})
+
+    # Token-by-token deltas are merged into ~1/4 s chunks: one review used to write ~9,500 events,
+    # nearly all one-token REASONING_MESSAGE_CONTENT rows. The text the UI shows is unchanged.
+    _MERGE = (EventType.REASONING_MESSAGE_CONTENT, EventType.TEXT_MESSAGE_CONTENT)
+    _MERGE_MS, _MERGE_CHARS = 250, 400
+
+    def _merge(self, event: BaseEvent) -> None:
+        b = self._buf
+        if b is not None and b.type == event.type and b.message_id == event.message_id:
+            self._buf = b.model_copy(update={"delta": b.delta + event.delta})
+        else:
+            self.flush()
+            self._buf, self._buf_at = event, time.perf_counter()
+        if ((time.perf_counter() - self._buf_at) * 1000 >= self._MERGE_MS
+                or len(self._buf.delta) >= self._MERGE_CHARS):
+            self.flush()
+
+    def flush(self) -> None:
+        if self._buf is not None:
+            buf, self._buf = self._buf, None
+            self._write(buf)
 
     def for_source(self, source: str):
         return AguiSink(self.writer, self.thread_id, self.run_id, source)
@@ -110,4 +137,7 @@ class AguiSink:
             event = event.model_copy(update={"step_name": f"agent.{event.step_name}"})
         if event.type == EventType.CUSTOM and not isinstance(event.value, (dict, list, str, int, float, bool, type(None))):
             event = event.model_copy(update={"value": str(event.value)})
+        if event.type in self._MERGE and getattr(event, "delta", None):
+            self._merge(event)
+            return
         self.send(event)

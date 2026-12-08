@@ -1,8 +1,0 @@
-2. Vendor shall maintain the coverages listed in Exhibit B.
-
-Exhibit B — Insurance Schedule
-
-| Line | Each occurrence / claim | Aggregate |
-| --- | --- | --- |
-| Auto liability | $1,000,000 each occurrence | — |
-| Technology E&O | $2,000,000 each claim | $3,000,000 aggregate |

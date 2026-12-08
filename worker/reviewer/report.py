@@ -22,6 +22,9 @@ SUMMARY:
 2-3 sentences: is the policy compliant, and the biggest gaps.
 GAPS:
 one "- " bullet per NOT MET item: what the contract requires, what the policy has, what would fix it.
+The fix is something the insured client does: raise a limit, add an endorsement, or place the coverage
+with a carrier that qualifies (for example "place this coverage with an insurer admitted in New York").
+Never ask a carrier to change its own rating, admission or status.
 OPEN:
 one "- " bullet per item that still needs a person, with what to ask for. "- none" if there are none.
 EMAIL:

@@ -232,6 +232,25 @@ def _ground(state: ReviewState, config: RunnableConfig) -> ReviewState:
 
 
 
+def _insights(config: RunnableConfig, state: dict, phase: str) -> dict | None:
+    """Build and send the insight cards (generative UI). Kept on live_eval so a reload shows them.
+    Never fails the run."""
+    emit = _emit(config)
+    if _legacy(config):
+        return None
+    try:
+        from .insights import build
+        cards = build(state["requirements"], state["findings"], state["policy"],
+                      {k: v for k, v in (state.get("live_eval") or {}).items() if k != "insights"} or None,
+                      state.get("report"), phase)
+    except Exception as exc:  # noqa: BLE001 — cards are a view; the review result stands without them
+        log.warning("insight cards failed: %s", exc)
+        return None
+    if hasattr(emit, "custom"):
+        emit.custom("insights", cards)
+    return cards
+
+
 def _publish_findings(config: RunnableConfig, requirements: list[Requirement], findings: list[Finding]) -> None:
     from .compare import finding_payload
     patch = getattr(_emit(config), "patch", None)
@@ -284,6 +303,7 @@ def _crosscheck(state: ReviewState, config: RunnableConfig) -> ReviewState:
     _publish_findings(config, reqs, findings)
     if hasattr(emit, "custom"):
         emit.custom("live_eval", live)
+    live["insights"] = _insights(config, {**state, "requirements": reqs, "findings": findings, "live_eval": live}, "draft")
     return {"requirements": reqs, "findings": findings, "flags": flags, "live_eval": live, "evaluator": evaluation}
 
 
@@ -525,6 +545,7 @@ def _judge(state: ReviewState, config: RunnableConfig) -> ReviewState:
     if hasattr(emit, "custom"):
         emit.custom("report", report)
         emit.custom("live_eval", live)
+    live["insights"] = _insights(config, {**state, "report": report, "live_eval": live}, "final")
     return {"report": report, "live_eval": live}
 
 

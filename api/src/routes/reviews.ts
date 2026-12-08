@@ -58,7 +58,6 @@ reviewRoutes.get("/:id", async (c) => {
   if (!review) return c.json({ error: "not_found" }, 404);
 
   const reqs = await db.select().from(requirements).where(eq(requirements.reviewId, id)).orderBy(asc(requirements.findingIndex));
-  const [goldCase] = await sql`SELECT status, document->>'id' AS id FROM review_gold WHERE review_id = ${id}`;
   const crosscheck = (review.liveEval as { items?: { requirement_index: number }[] } | null)?.items ?? [];
   const readings = new Map(crosscheck.map((item) => [item.requirement_index, item]));
   const finds = await db.select().from(findings).where(eq(findings.reviewId, id));
@@ -77,7 +76,6 @@ reviewRoutes.get("/:id", async (c) => {
     pending_review: review.status === "awaiting_human" ? review.pendingReview : null,
     report: review.report ?? null,
     live_eval: review.liveEval ?? null,
-    gold_case: goldCase ?? null,
     cancel_requested: review.cancelRequested,
     findings: reqs.map((r) => {
       const f = byReq.get(r.id);
@@ -129,18 +127,6 @@ reviewRoutes.post("/:id/resume", async (c) => {
   return c.json(result.body, result.code);
 });
 
-// Promote an adjudicated candidate into the benchmark catalog.
-reviewRoutes.post("/:id/gold/promote", async (c) => {
-  const id = c.req.param("id");
-  if (!UUID_RE.test(id)) return c.json({ error: "not_found" }, 404);
-  const [gold] = await sql`UPDATE review_gold
-    SET status = 'reviewed', document = jsonb_set(document, '{status}', '"reviewed"'::jsonb),
-        updated_at = now(), file_synced = false
-    WHERE review_id = ${id}
-    RETURNING status, document->>'id' AS id`;
-  return gold ? c.json(gold) : c.json({ error: "no_gold_candidate" }, 404);
-});
-
 // POST /reviews/:id/cancel — stop a review.
 // Queued or paused for a person: cancelled at once (and the stream gets RUN_ERROR code "cancelled").
 // Running: the worker is asked to stop; it checks before every pipeline stage and every model call,
@@ -180,7 +166,7 @@ reviewRoutes.get("/:id/model-calls", async (c) => {
   return c.json(rows);
 });
 
-// POST /reviews/:id/feedback — a human corrects a finding; stored for the eval set
+// POST /reviews/:id/feedback — a human corrects a finding (stored per finding)
 reviewRoutes.post("/:id/feedback", async (c) => {
   const id = c.req.param("id");
   if (!UUID_RE.test(id)) return c.json({ error: "not_found" }, 404);

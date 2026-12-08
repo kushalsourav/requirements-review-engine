@@ -3,7 +3,6 @@ import { logger } from "hono/logger";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { sql } from "./db/client";
-import { evalRunRoutes } from "./routes/eval-runs";
 import { reviewRoutes } from "./routes/reviews";
 
 const app = new Hono();
@@ -20,8 +19,6 @@ app.get("/assets/follow-live.js", (c) => c.body(readFileSync(join(PUBLIC_DIR, "f
 
 app.get("/", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 
-app.get("/evaluations", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
-app.route("/evals", evalRunRoutes);
 
 app.get("/health", async (c) => {
   await sql`select 1`;
@@ -38,11 +35,6 @@ app.get("/api", (c) =>
       "GET /samples",
       "GET /samples/:file",
       "GET /health",
-      "POST /evals",
-      "GET /evals",
-      "GET /evals/stream",
-      "GET /evals/:id",
-      "GET /evals/:id/cases/:case_id",
     ],
   }),
 );

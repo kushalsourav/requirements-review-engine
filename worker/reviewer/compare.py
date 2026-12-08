@@ -100,7 +100,10 @@ def is_statutory(req: Requirement) -> bool:
 def _check_statutory(policy: Policy) -> tuple[str, str, str | None]:
     cov = _coverage(policy, "workers_comp")
     cite = _cite(policy, cov, "statutory coverage")
-    if cov is None or cov.statutory is None:
+    if cov is None:
+        return ("not_met", "Contract requires statutory workers' compensation; the policy has no Workers' Comp coverage.",
+                _cite(policy))
+    if cov.statutory is None:
         return "needs_human", "The policy data does not confirm statutory workers' compensation coverage.", cite
     if cov.statutory:
         return "met", "The policy confirms statutory workers' compensation coverage.", cite

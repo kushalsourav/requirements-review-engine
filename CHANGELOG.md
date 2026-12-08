@@ -2,6 +2,46 @@
 
 Versions follow semver. The running version is in `VERSION`, returned by `GET /health`, shown in the UI header and stamped on every AG-UI `RUN_FINISHED` result.
 
+## 0.11.2 — 2026-12-08
+
+- README rewritten for running locally: install, every `.env` setting that matters, which model does what, and how to add your own contract or policy (file formats, policy fields, bundles).
+- `samples/` is mounted into the API container: drop a `.txt` contract or `.json` policy there and refresh the page, no rebuild.
+
+## 0.11.1 — 2026-12-07
+
+- The pipeline stepper (Claim, Parse, Agent, Ground, Compare, Gate) only shows progress; clicking a stage no longer changes the tab or filters the reasoning.
+- How it works: the Output port's Thinking panel scrolls inside its box, so the agent and evaluator steps are all reachable.
+- Agent prompt: a "not met" from `check_requirements` is about the policy, not an error to fix. On the MSA run Nemotron spent a 32 s step re-sending six items that were already recorded.
+- Report prompt: fixes are things the client does ("place this coverage with an insurer admitted in New York"), never "the carrier should become admitted".
+
+## 0.11.0 — 2026-12-07
+
+- **Findings workspace redesigned as tabs:** Overview (insight cards), Findings (verdict and table, the reviewer pause), Reasoning (agent and evaluator side by side) and Client report. No more scrolling through one long page. The page moves to Reasoning when a run starts, to Findings when a reviewer is needed, and to Overview when the final cards arrive, unless you picked a tab yourself. A dot marks a tab with something new, and a live dot shows a run in progress.
+- **Reasoning as two chat threads:** each reader has its own scrolling panel that follows the stream unless you scroll up, with a step timeline, chat-style "Thinking… / Thought for Ns" blocks and compact tool cards.
+- **Cleaner type and tables:** one sans-serif type scale, no sideways scrolling in the findings table (fixed columns, clamped text), short clause labels (§12.2, ¶5), reviewer pause styled as an action card.
+- **Fix:** a floored limit recorded as "other" ("the cyber limit … the greater of $5,000,000 or two times the annual fees") is now checked as a $5M floor (`R4.floor`) and lines up with the rules' reading, instead of showing as two separate rows.
+
+## 0.10.0 — 2026-12-07
+
+- **Insight cards (generative UI).** The worker sends typed cards as an AG-UI `CUSTOM "insights"` event: a draft after the cross-check and the final set after the report. Cards: summary, uncovered limits (total shortfall), one card per limit gap (policy has / required / short by, with a meter), missing coverage, missing endorsements, carrier and notice, needs a reviewer, independent check (readers per finding, misses/extras/conflicts, run health, report check, model fallbacks), reader disagreements, and ask the client (copyable email). Every number is computed by code; disagreements a reviewer settled are dropped from the final set. Cards are kept on `live_eval.insights`, so a reload shows them.
+- **Reasoning shown like a chat assistant.** Model reasoning streams under a shimmering "Thinking…" and folds to "Thought for 12s" when the step ends; the model's reply text shows as plain text; tool calls are compact cards. The Reasoning panel opens while a run is live and folds when it ends. Durations use the worker's event time (`ts`), so replays are right too.
+- **Far fewer events.** Token deltas are merged into ~250 ms / 400-character chunks (a lease run wrote ~9,500 events, nearly all one-token reasoning rows).
+- **Evaluator fallbacks are visible.** When the first evaluator model fails, the card says which model failed and why. The evaluator may share a vendor with the main agent but is never the same model.
+
+## 0.9.2 — 2026-12-07
+
+- Statutory workers' comp is decided by code: no Workers' Comp line on the policy → not met (`R4.statutory`), statutory flag unknown → reviewer under `R4.statutory`. No longer the generic "can't check" `R2.other`.
+- Cross-check: when every reader reaches the same outcome and they differ only on the coverage line (e.g. a waiver tied to General Liability vs left general), it is AGREE instead of a conflict. A main reading no other reader backs still goes to a person.
+- Agent prompt: "line" is the coverage line (general_liability, umbrella, …), never the clause text. Nemotron spent most of a planning step confused by this on the lease run.
+
+## 0.9.1 — 2026-12-07
+
+- Evaluator runs on OpenRouter (`google/gemma-4-26b-a4b-it:free`) with a fallback chain (`nvidia/nemotron-3.5-super-vl:free`) after Gemini timed out (`ReadTimeout`). Fallbacks skip the main agent's model. `EVAL_FALLBACKS` added.
+- Removed benchmarks completely: gold labels, eval runner, `/evals` routes, Evaluation page and benchmark drawer. Migration 0011 drops the eval and gold tables.
+- Cross-check: two of three readers agreeing is AGREE; a lone main reading or three different readings still go to the reviewer.
+- Reviewer decisions keep the code's check in the reason, so reports say what the policy has.
+- Two screens only: Findings and How it works. Findings redesigned: verdict panel with filter counts, Independent check card, findings grouped by status with contract/policy/gap columns, expandable detail, reader cards, client report with copyable email.
+
 ## 0.9.0 — 2026-12-07
 
 - Run an independent evaluator in parallel, stream the two readers separately, and compare their grounded requirements with the rules extractor. Route mismatches to the reviewer and preserve one finding per obligation.

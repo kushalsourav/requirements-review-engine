@@ -76,9 +76,31 @@ def licensing_value(quote: str) -> dict | None:
     return None
 
 
+_CLAIMS_MADE = {"cyber", "tech_eo", "dno", "epl"}
+_GREATER_OF = re.compile(r"greater of|whichever is (?:greater|higher)", re.I)
+
+
+def floor_from_other(req: Requirement) -> Requirement | None:
+    """An "other" that is really a floored limit ("the cyber limit … the greater of $5,000,000 or two times
+    the annual fees") becomes a coverage_limit with floor, so code can at least check the floor.
+    (Nemotron recorded the DPA's §12.2 as "other" while the rules read it as a $5M floor, and the two
+    showed up as separate rows.)"""
+    if req.line in ("any", None) or not _GREATER_OF.search(req.source_text or ""):
+        return None
+    from .extract_rules import _amounts
+    amounts = _amounts(req.source_text)
+    if not amounts:
+        return None
+    basis = "per_claim" if req.line in _CLAIMS_MADE else "per_occurrence"
+    return req.model_copy(update={"kind": "coverage_limit", "value": {"amount": amounts[0][0], "basis": basis, "floor": True}})
+
+
 def normalize_carrier_requirement(req: Requirement) -> Requirement:
     if req.kind != "other":
         return req
+    floored = floor_from_other(req)
+    if floored is not None:
+        return floored
     value = licensing_value(req.source_text)
     if value is None:
         return req

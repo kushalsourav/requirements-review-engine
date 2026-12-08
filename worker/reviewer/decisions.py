@@ -33,7 +33,7 @@ CONFIDENCE_THRESHOLD = 0.75
 
 SHADOW_RULES = {"POSSIBLE_MISS": "R1.shadow", "POSSIBLE_EXTRA": "R1.extra", "CONFLICT": "R1.conflict"}
 
-HUMAN_REVIEW_RULES = {*SHADOW_RULES.values(), "R1.cross_check", "R1.audit", "R2.other", "R2.flag", "R2.floor", "R3.confidence"}
+HUMAN_REVIEW_RULES = {*SHADOW_RULES.values(), "R4.statutory", "R1.cross_check", "R1.audit", "R2.other", "R2.flag", "R2.floor", "R3.confidence"}
 
 
 @dataclass(frozen=True)
@@ -72,14 +72,24 @@ def decide_requirement(req: Requirement, policy: PolicyInput, flagged_anchors: s
         note = f" Note: {human['note']}" if human.get("note") else ""
         if verdict == "not_a_requirement":
             return Decision("dismissed", f"Reviewer: not a requirement; left out of the counts.{note}", "R0.human")
-        return Decision(verdict, f"Decided by reviewer.{note}", "R0.human")
+        # Keep what the code found next to the reviewer's decision, so reports and the findings table
+        # still say why ("policy has $2,000,000"), not only who decided.
+        req = normalize_carrier_requirement(req)
+        try:
+            _, found, cite = check(req, policy) if req.kind != "other" or is_statutory(req) else (None, "", None)
+        except Exception:  # noqa: BLE001 — the reviewer's decision stands even if the check can't run
+            found, cite = "", None
+        return Decision(verdict, f"Decided by reviewer.{note}" + (f" Code check: {found}" if found else ""),
+                        "R0.human", cite)
 
     req = normalize_carrier_requirement(req)
     if shadow and shadow["state"] in SHADOW_RULES:
         return Decision("needs_human", shadow["reason"], SHADOW_RULES[shadow["state"]])
     statutory = is_statutory(req)
     status, reason, citation = check(req, policy) if req.kind != "other" or statutory else ("needs_human", "", None)
-    if statutory and status != "needs_human":
+    if statutory and req.origin not in ("audit", "cross_check"):
+        # statutory workers' comp is checkable: missing line → not met, flag present → met/not met,
+        # flag unknown → a person checks the policy (never the generic "can't check" R2.other)
         return Decision(status, reason, "R4.statutory", citation)
     if status == "not_met" and "has no" in reason and "coverage" in reason and req.kind == "coverage_limit":
         rule = "R4.missing_line"
